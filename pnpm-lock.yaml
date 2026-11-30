@@ -72,8 +72,8 @@ importers:
         specifier: ^0.1.1
         version: 0.1.1(puppeteer-core@25.18.1(bufferutil@4.1.0)(utf-8-validate@6.0.6)(yauzl@2.10.0))
       '@profullstack/throttle':
-        specifier: ^0.5.0
-        version: 0.5.0
+        specifier: ^0.5.2
+        version: 0.5.2
       '@profullstack/webhooks':
         specifier: 0.2.1
         version: 0.2.1
@@ -1185,17 +1185,13 @@ packages:
       puppeteer-core:
         optional: true
 
-  '@profullstack/throttle@0.5.0':
-    resolution: {integrity: sha512-WrPWHCJPRMy480ypsIN0KSzPcgkCtjdqS1ERTNOFv/WnSCE1Gvn1PrYLIbMh5cnfA2rNUvfWNLFXlFV4M00Rrw==}
+  '@profullstack/throttle@0.5.2':
+    resolution: {integrity: sha512-5sb9j8ue7md8QFatIx9vcyQ7rWfr/1r98szAdckHc+/8cxo81iT942weGqgS8PI/Fph5FA2nS6pbaiNvnkhQ7w==}
     engines: {node: '>=20.11'}
 
   '@profullstack/webhooks@0.2.1':
     resolution: {integrity: sha512-QHeSkpu4O44oJ620qhQqxqFlD3u/OhupmXRnBHw4MGKuDTa0R+Y/727nnF7psSHxxSfnbWfNuVl15z3IXuaZiw==}
     engines: {node: '>=20'}
-
-  '@profullstack/x402-gateway@0.18.4':
-    resolution: {integrity: sha512-Glff1R6FvaYbiZK+zJv+vB11DOxUU7zQt9yIw/aLrVnta9OTqkULnGzqLy62egL6BZbxtVfW3kx/yHXiZOKVAw==}
-    engines: {node: '>=20.11'}
 
   '@profullstack/x402-gateway@0.20.0':
     resolution: {integrity: sha512-gdOAsrxwBw4REZJHSpFR8HnC5lmuqQJGDPV8SAqZX6CQTi4HY7ztwysGcd9dp70EDYugYcHERC5hIrFtAFi1dA==}
@@ -5982,15 +5978,11 @@ snapshots:
     optionalDependencies:
       puppeteer-core: 25.18.1(bufferutil@4.1.0)(utf-8-validate@6.0.6)(yauzl@2.10.0)
 
-  '@profullstack/throttle@0.5.0':
+  '@profullstack/throttle@0.5.2':
     dependencies:
-      '@profullstack/x402-gateway': 0.18.4
+      '@profullstack/x402-gateway': 0.20.0
 
   '@profullstack/webhooks@0.2.1': {}
-
-  '@profullstack/x402-gateway@0.18.4':
-    dependencies:
-      '@profullstack/keys': 0.1.0
 
   '@profullstack/x402-gateway@0.20.0':
     dependencies:
