@@ -8,7 +8,7 @@
  * settings-page tab pattern.
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { DownloadIcon, PlusIcon, SettingsIcon, CreditCardIcon } from '@/components/ui/icons';
 import { AddTorrent } from './add-torrent';
@@ -16,14 +16,17 @@ import { SeedboxManager } from './seedbox-manager';
 import { TorlinkStatus } from './torlink-status';
 import { RentOut } from './rent-out';
 import { QuickStart } from './quick-start';
+import { HostedSeedbox } from './hosted-seedbox';
 import { useAuth } from '@/hooks/use-auth';
 import { LEGAL_MODE } from '@/lib/legal-mode';
 
-type SeedboxTab = 'start' | 'setup' | 'add' | 'status' | 'rent';
+type SeedboxTab = 'start' | 'hosted' | 'setup' | 'add' | 'status' | 'rent';
 
 const TABS: { id: SeedboxTab; label: string; icon: typeof SettingsIcon }[] = [
   // First: most people arriving here have no box connected, and often no box.
   { id: 'start', label: 'Quick start', icon: PlusIcon },
+  // Our own seedbox, prepaid per GB (src/lib/seedbox/rental). Not "Rent Out", which is admin-only.
+  { id: 'hosted', label: 'BitTorrented seedbox', icon: CreditCardIcon },
   { id: 'setup', label: 'Setup', icon: SettingsIcon },
   { id: 'add', label: 'Add', icon: PlusIcon },
   { id: 'status', label: 'Torlink status', icon: DownloadIcon },
@@ -36,6 +39,12 @@ export function SeedboxTabs(): React.ReactElement {
   // (src/lib/legal-mode.ts): a tab whose every call answers 410 is not a feature.
   const { user } = useAuth();
   const tabs = LEGAL_MODE && user?.is_admin !== true ? TABS.filter((t) => t.id !== 'rent') : TABS;
+
+  // /seedboxes?tab=hosted (the "Rent by the GB" links, and the CoinPay return URL).
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get('tab');
+    if (wanted === 'hosted') setTab('hosted');
+  }, []);
 
   return (
     <div className="flex flex-col gap-6 lg:flex-row">
@@ -58,7 +67,8 @@ export function SeedboxTabs(): React.ReactElement {
       </nav>
 
       <div className="min-w-0 flex-1">
-        {tab === 'start' && <QuickStart onReady={() => setTab('add')} />}
+        {tab === 'start' && <QuickStart onReady={() => setTab('add')} onRent={() => setTab('hosted')} />}
+        {tab === 'hosted' && <HostedSeedbox />}
         {tab === 'setup' && <SeedboxManager />}
         {tab === 'add' && <AddTorrent />}
         {tab === 'status' && <TorlinkStatus />}

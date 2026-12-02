@@ -134,7 +134,8 @@ export const PAID_FEATURES: PaidFeature[] = [
     label: 'Seedboxes',
     blurb: 'Connect your own seedbox, send it torrents and stream the files straight from it.',
     href: '/seedboxes',
-    prefixes: ['/seedboxes', '/api/account/seedbox', '/api/account/seedboxes', '/api/seedbox/add', '/api/seedbox/stream'],
+    // /api/seedbox/rental: our own seedbox, prepaid per GB (src/lib/seedbox/rental).
+    prefixes: ['/seedboxes', '/api/account/seedbox', '/api/account/seedboxes', '/api/seedbox/add', '/api/seedbox/stream', '/api/seedbox/rental'],
   },
   {
     key: 'go-live',

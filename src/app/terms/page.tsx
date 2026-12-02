@@ -5,6 +5,7 @@
  */
 
 import { MainLayout } from '@/components/layout';
+import { DMCA_CONTACT_EMAIL, RENTAL_TERMS, RENTAL_TERMS_VERSION } from '@/lib/seedbox/rental/terms';
 
 export default function TermsPage(): React.ReactElement {
   return (
@@ -86,6 +87,22 @@ export default function TermsPage(): React.ReactElement {
             <p className="text-text-secondary">
               We comply with the Digital Millennium Copyright Act (DMCA). If you believe that content accessible
               through our Service infringes your copyright, please contact us with a valid DMCA takedown notice.
+            </p>
+          </section>
+
+          <section className="space-y-4" id="seedbox-rental">
+            <h2 className="text-xl font-semibold text-text-primary">5A. BitTorrented Seedbox Rental</h2>
+            <p className="text-text-secondary">
+              These terms apply when you rent capacity on a BitTorrented seedbox (version {RENTAL_TERMS_VERSION}). You
+              accept them before your first purchase.
+            </p>
+            <ul className="list-disc space-y-2 pl-5 text-text-secondary">
+              {RENTAL_TERMS.map((t) => (
+                <li key={t}>{t}</li>
+              ))}
+            </ul>
+            <p className="text-text-secondary">
+              Send copyright and takedown notices to {DMCA_CONTACT_EMAIL}.
             </p>
           </section>
 
