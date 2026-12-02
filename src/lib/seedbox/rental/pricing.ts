@@ -7,11 +7,15 @@
  * Units: 1 GB = 1,000,000,000 bytes (decimal, the way disks and transfer are sold).
  */
 
-/** Default rate when a host row does not set one. Anthony, 2026-12-02: about $0.35 per GB. */
-export const DEFAULT_PRICE_USD_PER_GB = 0.35;
+/**
+ * Default rate when a host row does not set one. Anthony, 2026-12-02: double what
+ * c0mpute charges for storage ($0.004 per GB a month), so $0.008 per GB. The first
+ * rate ($0.35) was far too expensive.
+ */
+export const DEFAULT_PRICE_USD_PER_GB = 0.008;
 
-/** Prepaid packs a member can buy, in GB. */
-export const GB_PACKS = [10, 50, 200] as const;
+/** Prepaid packs a member can buy, in GB. Sized so the smallest is a $1 payment. */
+export const GB_PACKS = [125, 500, 2000] as const;
 export type GbPack = (typeof GB_PACKS)[number];
 
 export const BYTES_PER_GB = 1_000_000_000;
@@ -26,7 +30,7 @@ export function normalizeRate(rate: unknown): number {
   return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : DEFAULT_PRICE_USD_PER_GB;
 }
 
-/** Price of a pack in USD, rounded to the cent. 10 GB at $0.35 is $3.50. */
+/** Price of a pack in USD, rounded to the cent. 125 GB at $0.008 is $1.00. */
 export function packPriceUsd(gb: number, ratePerGb: number): number {
   if (!Number.isFinite(gb) || gb <= 0) throw new Error('Pack size must be a positive number of GB');
   return Math.round(gb * normalizeRate(ratePerGb) * 100) / 100;
@@ -65,4 +69,10 @@ export function formatGb(gb: number): string {
 
 export function formatUsd(usd: number): string {
   return `$${usd.toFixed(2)}`;
+}
+
+/** A per-GB rate, which can be a fraction of a cent: "$0.008", "$0.35". */
+export function formatRate(usdPerGb: number): string {
+  const cents = usdPerGb.toFixed(2);
+  return Math.abs(Number(cents) - usdPerGb) < 1e-9 ? `$${cents}` : `$${Number(usdPerGb.toFixed(4))}`;
 }

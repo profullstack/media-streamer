@@ -9,6 +9,7 @@ import {
   BYTES_PER_GB,
   DEFAULT_PRICE_USD_PER_GB,
   GB_PACKS,
+  formatRate,
   bytesToGb,
   canAddTorrent,
   normalizeRate,
@@ -37,7 +38,7 @@ function host(overrides: Partial<RentalHost> = {}): RentalHost {
     slug: 'vienna-1',
     label: 'BitTorrented seedbox',
     region: 'Vienna, AT',
-    priceUsdPerGb: 0.35,
+    priceUsdPerGb: 0.008,
     capacityGb: 3100,
     freeGb: 3100,
     addApiUrlEnv: 'SEEDBOX_RENTAL_ADD_API_URL',
@@ -140,19 +141,21 @@ class FakeTorlink {
 
 describe('pricing', () => {
   it('prices packs per GB, rounded to the cent', () => {
-    expect(DEFAULT_PRICE_USD_PER_GB).toBe(0.35);
-    expect(GB_PACKS).toEqual([10, 50, 200]);
-    expect(packPriceUsd(10, 0.35)).toBe(3.5);
-    expect(packPriceUsd(50, 0.35)).toBe(17.5);
-    expect(packPriceUsd(200, 0.35)).toBe(70);
+    expect(DEFAULT_PRICE_USD_PER_GB).toBe(0.008);
+    expect(GB_PACKS).toEqual([125, 500, 2000]);
+    expect(packPriceUsd(125, 0.008)).toBe(1);
+    expect(packPriceUsd(500, 0.008)).toBe(4);
+    expect(packPriceUsd(2000, 0.008)).toBe(16);
+    expect(formatRate(0.008)).toBe('$0.008');
+    expect(formatRate(0.35)).toBe('$0.35');
     expect(packPriceUsd(3, 0.333)).toBe(1);
     expect(() => packPriceUsd(0, 0.35)).toThrow();
   });
 
   it('falls back to the default rate for a bad one', () => {
     expect(normalizeRate('0.5')).toBe(0.5);
-    expect(normalizeRate(-1)).toBe(0.35);
-    expect(normalizeRate('abc')).toBe(0.35);
+    expect(normalizeRate(-1)).toBe(0.008);
+    expect(normalizeRate('abc')).toBe(0.008);
   });
 
   it('counts decimal GB to the byte', () => {
@@ -202,7 +205,7 @@ describe('rental service', () => {
   let svc: RentalService;
   let payments: number;
 
-  async function fund(userId: string, gb: 10 | 50 | 200) {
+  async function fund(userId: string, gb: 125 | 500 | 2000) {
     await svc.acceptTerms(userId, RENTAL_TERMS_VERSION);
     await svc.checkout(userId, { gb });
     await svc.handleWebhook({ type: 'payment.confirmed', paymentId: `pay-${payments}` });
@@ -225,31 +228,31 @@ describe('rental service', () => {
   });
 
   it('requires the current terms before buying', async () => {
-    await expect(svc.checkout('u1', { gb: 10 })).rejects.toMatchObject({ status: 403 });
+    await expect(svc.checkout('u1', { gb: 125 })).rejects.toMatchObject({ status: 403 });
     await expect(svc.acceptTerms('u1', 'old')).rejects.toBeInstanceOf(RentalError);
     await svc.acceptTerms('u1', RENTAL_TERMS_VERSION);
-    const out = await svc.checkout('u1', { gb: 10 });
-    expect(out.amountUsd).toBe(3.5);
+    const out = await svc.checkout('u1', { gb: 125 });
+    expect(out.amountUsd).toBe(1);
     await expect(svc.checkout('u1', { gb: 7 })).rejects.toMatchObject({ status: 400 });
   });
 
   it('credits a paid order once, however often the webhook is replayed', async () => {
     await svc.acceptTerms('u1', RENTAL_TERMS_VERSION);
-    await svc.checkout('u1', { gb: 50 });
+    await svc.checkout('u1', { gb: 500 });
     const first = await svc.handleWebhook({ type: 'payment.confirmed', paymentId: 'pay-1' });
     const again = await svc.handleWebhook({ type: 'payment.confirmed', paymentId: 'pay-1' });
     const forwarded = await svc.handleWebhook({ type: 'payment.forwarded', paymentId: 'pay-1' });
     expect(first.action).toBe('credited');
     expect(again.action).toBe('already_paid');
     expect(forwarded.action).toBe('already_paid');
-    expect(await repo.getBalance('u1')).toEqual({ gbPurchased: 50, gbUsed: 0 });
+    expect(await repo.getBalance('u1')).toEqual({ gbPurchased: 500, gbUsed: 0 });
     expect(repo.ledger.filter((l) => l.kind === 'purchase')).toHaveLength(1);
     expect((await svc.handleWebhook({ type: 'payment.confirmed', paymentId: 'nope' })).handled).toBe(false);
   });
 
   it('does not credit an expired order', async () => {
     await svc.acceptTerms('u1', RENTAL_TERMS_VERSION);
-    await svc.checkout('u1', { gb: 10 });
+    await svc.checkout('u1', { gb: 125 });
     await svc.handleWebhook({ type: 'payment.expired', paymentId: 'pay-1' });
     expect((await repo.getBalance('u1')).gbPurchased).toBe(0);
   });
@@ -263,7 +266,7 @@ describe('rental service', () => {
   });
 
   it('charges a finished torrent its full size exactly once', async () => {
-    await fund('u1', 10);
+    await fund('u1', 125);
     const t = await svc.addTorrent('u1', magnet(HASH_A, 'Big'));
     await svc.meterAll();
     expect((await repo.getBalance('u1')).gbUsed).toBe(0);
@@ -272,30 +275,30 @@ describe('rental service', () => {
     await svc.meterAll();
     await svc.meterAll();
     await svc.listTorrents('u1');
-    expect(await repo.getBalance('u1')).toEqual({ gbPurchased: 10, gbUsed: 2.5 });
+    expect(await repo.getBalance('u1')).toEqual({ gbPurchased: 125, gbUsed: 2.5 });
     expect(repo.ledger.filter((l) => l.ref === `torrent:${t.id}`)).toHaveLength(1);
     expect((await repo.chargeTorrent(t.id, 999)).charged).toBe(false);
   });
 
   it('pauses a renter who ran out and resumes after a top-up', async () => {
-    await fund('u1', 10);
+    await fund('u1', 125);
     await svc.addTorrent('u1', magnet(HASH_A, 'One'));
     await svc.addTorrent('u1', magnet(HASH_B, 'Two'));
-    tl.finish(HASH_A, 'One', 11_000_000_000);
+    tl.finish(HASH_A, 'One', 126_000_000_000);
     await svc.meterAll();
     expect(remainingGb(await repo.getBalance('u1'))).toBe(-1);
     expect(tl.controls).toContainEqual({ id: HASH_B, action: 'pause' });
     await expect(svc.addTorrent('u1', magnet(HASH_C))).rejects.toMatchObject({ status: 402 });
 
-    await svc.checkout('u1', { gb: 10 });
+    await svc.checkout('u1', { gb: 125 });
     await svc.handleWebhook({ type: 'payment.confirmed', paymentId: 'pay-2' });
     await svc.meterAll();
     expect(tl.controls).toContainEqual({ id: HASH_B, action: 'resume' });
   });
 
   it('shows and serves each renter only their own torrents', async () => {
-    await fund('u1', 10);
-    await fund('u2', 10);
+    await fund('u1', 125);
+    await fund('u2', 125);
     const a = await svc.addTorrent('u1', magnet(HASH_A, 'Mine'));
     await svc.addTorrent('u2', magnet(HASH_B, 'Theirs'));
     tl.finish(HASH_A, 'Mine', 1000);
@@ -320,8 +323,8 @@ describe('rental service', () => {
   });
 
   it('never serves a later torrent whose name claims another renter\'s files', async () => {
-    await fund('u1', 10);
-    await fund('u2', 10);
+    await fund('u1', 125);
+    await fund('u2', 125);
     await svc.addTorrent('u1', magnet(HASH_A, 'Shared'));
     tl.finish(HASH_A, 'Shared', 1000);
     await svc.meterAll();
@@ -342,8 +345,8 @@ describe('rental service', () => {
   });
 
   it('keeps files another renter still holds when one removes the same torrent', async () => {
-    await fund('u1', 10);
-    await fund('u2', 10);
+    await fund('u1', 125);
+    await fund('u2', 125);
     const a1 = await svc.addTorrent('u1', magnet(HASH_A, 'Same'));
     const a2 = await svc.addTorrent('u2', magnet(HASH_A, 'Same'));
     await svc.removeTorrent('u1', a1.id);

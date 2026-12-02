@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { DMCA_CONTACT_EMAIL, RENTAL_TERMS, RENTAL_TERMS_VERSION } from '@/lib/seedbox/rental/terms';
-import { formatGb, formatUsd } from '@/lib/seedbox/rental/pricing';
+import { formatGb, formatRate, formatUsd } from '@/lib/seedbox/rental/pricing';
 import { COINPAY_ORIGIN, isCoinPayPaymentUrl } from '@/lib/seedbox/rental/checkout-url';
 import { cn } from '@/lib/utils';
 
@@ -205,7 +205,7 @@ export function HostedSeedbox(): React.ReactElement {
         <h2 className="text-lg font-semibold text-text-primary">BitTorrented seedbox</h2>
         <p className="mt-1 text-sm text-text-secondary">
           Capacity on our server, prepaid per GB downloaded
-          {overview.priceUsdPerGb != null ? ` (${formatUsd(overview.priceUsdPerGb)} per GB)` : ''}. Add a magnet, the
+          {overview.priceUsdPerGb != null ? ` (${formatRate(overview.priceUsdPerGb)} per GB)` : ''}. Add a magnet, the
           server downloads it, and you download the finished files here. Each download is charged at its full size when
           it finishes.
         </p>

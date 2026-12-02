@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
+import { GB_PACKS, formatRate, formatUsd, packPriceUsd } from '@/lib/seedbox/rental/pricing';
 
 interface Host {
   id: string;
@@ -74,12 +75,12 @@ export function RentalOffers({ compact = false, onRent, className }: RentalOffer
             >
               <span className="flex items-baseline justify-between gap-2">
                 <span className="font-semibold text-text-primary">{h.label}</span>
-                <span className="text-sm font-semibold text-accent-primary">${h.priceUsdPerGb.toFixed(2)} per GB</span>
+                <span className="text-sm font-semibold text-accent-primary">{formatRate(h.priceUsdPerGb)} per GB</span>
               </span>
               <span className="text-xs text-text-muted">
                 {[h.region, h.freeGb != null ? `${disk(h.freeGb)} disk` : null].filter(Boolean).join(' · ')}
               </span>
-              <span className="text-xs text-text-muted">10 GB costs ${(h.priceUsdPerGb * 10).toFixed(2)}.</span>
+              <span className="text-xs text-text-muted">{GB_PACKS[0]} GB costs {formatUsd(packPriceUsd(GB_PACKS[0], h.priceUsdPerGb))}.</span>
               {h.available ? (
                 onRent ? (
                   <button

@@ -52,7 +52,15 @@ export async function GET(request: NextRequest): Promise<Response> {
   const authUrl = buildAuthUrl(config, metadata, state, await codeChallenge(verifier));
 
   const response = NextResponse.redirect(authUrl);
-  response.cookies.set(NIXAMP_OAUTH_STATE_COOKIE, JSON.stringify({ state, verifier, redirect, signin }), {
+  response.cookies.set(NIXAMP_OAUTH_STATE_COOKIE, JSON.stringify({
+    state,
+    verifier,
+    redirect,
+    signin,
+    // Connecting right after a first email sign-in: the identity is what matters,
+    // so a locked key vault must not stop it (tokens are stored when it is open).
+    ...(url.searchParams.get('identity') === '1' ? { identity: true } : {}),
+  }), {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',

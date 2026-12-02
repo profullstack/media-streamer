@@ -14,6 +14,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { saveOpenProfileContact } from '@profullstack/profile';
 import { contactProfileStore } from '@/lib/contact-profile';
 import { getCurrentUser } from '@/lib/auth';
+import { connectAfterLoginPath } from '@/lib/connect-after-login';
 import { getServerClient } from '@/lib/supabase/client';
 import { applyCoinpayPass } from '@/lib/subscription/coinpay-pass';
 import { AUTH_COOKIE_MAX_AGE, AUTH_COOKIE_NAME, sessionCookieValue } from '@/lib/nixamp';
@@ -46,8 +47,15 @@ export async function GET(request: NextRequest): Promise<Response> {
     res.cookies.set(COINPAY_PENDING_COOKIE, '', { path: '/api/v1/coinpay/oauth', maxAge: 0 });
     return res;
   };
-  const fail = (reason: string): NextResponse =>
-    linking ? go(SETTINGS, { coinpay_error: reason }) : go('/login', { coinpay_error: reason });
+  const fail = (reason: string): NextResponse => {
+    if (linking) return go(SETTINGS, { coinpay_error: reason });
+    // Nobody here has connected this CoinPay account: one email sign-in, and the
+    // login page's redirect connects it to the account that signed in.
+    if (reason === 'not_connected') {
+      return go('/login', { coinpay_error: reason, redirect: connectAfterLoginPath('coinpay', pending?.redirect) });
+    }
+    return go('/login', { coinpay_error: reason });
+  };
 
   if (!config) return fail('server_misconfigured');
   const params = new URL(request.url).searchParams;

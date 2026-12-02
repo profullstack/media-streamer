@@ -13,11 +13,12 @@ import { MainLayout } from '@/components/layout';
 import { cn } from '@/lib/utils';
 import { LoadingSpinner } from '@/components/ui/icons';
 import { sameOriginPath } from '@/lib/safe-redirect';
+import { unwrapConnectPath } from '@/lib/connect-after-login';
 
 /** What went wrong on the way back from nixamp, in words. */
 const NIXAMP_REFUSALS: Record<string, string> = {
   access_denied: 'You did not allow it on nixamp, so nothing was signed in.',
-  not_connected: 'No account here is connected to that nixamp account yet. Sign in with your email and password, then connect nixamp from Settings > Connections. Sign-up here is by invite.',
+  not_connected: 'That nixamp account is not connected to an account here yet. Sign in with your email and password below, once: nixamp is then connected for you, and from then on the nixamp button signs you in.',
   state_mismatch: 'That nixamp sign-in took too long or was reused. Try it again.',
   exchange_failed: 'nixamp did not finish the sign-in. Try it again.',
 };
@@ -25,7 +26,7 @@ const NIXAMP_REFUSALS: Record<string, string> = {
 /** What went wrong on the way back from CoinPay, in words. */
 const COINPAY_REFUSALS: Record<string, string> = {
   access_denied: 'You did not allow it on CoinPay, so nothing was signed in.',
-  not_connected: 'No account here is connected to that CoinPay account yet. Sign in with your email and password, then connect CoinPay from Settings > Connections. Sign-up here is by invite.',
+  not_connected: 'That CoinPay account is not connected to an account here yet. Sign in with your email and password below, once: CoinPay is then connected for you, and from then on the CoinPay button signs you in.',
   state_mismatch: 'That CoinPay sign-in took too long or was reused. Try it again.',
   exchange_failed: 'CoinPay did not finish the sign-in. Try it again.',
   server_misconfigured: 'Sign in with CoinPay is not set up on this server yet.',
@@ -53,7 +54,9 @@ export default function LoginPage(): React.ReactElement {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     setReason(params.get('reason'));
-    setRedirect(sameOriginPath(params.get('redirect')));
+    // A redirect that connects a provider after sign-in is for the email form only:
+    // the provider buttons go on to wherever the visit was really heading.
+    setRedirect(unwrapConnectPath(params.get('redirect')));
     const refused = params.get('nixamp_error');
     if (refused) setError(NIXAMP_REFUSALS[refused] ?? `nixamp sign-in did not finish (${refused}).`);
     const cpRefused = params.get('coinpay_error');
