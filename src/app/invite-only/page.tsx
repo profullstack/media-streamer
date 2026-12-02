@@ -8,6 +8,9 @@
  * with an invite, or sign in. Signed in: the site is yours, and here are your invites
  * (5 a month, unused ones carry over).
  *
+ * Open signups (an /admin switch, src/lib/open-signups.ts): /api/invites says so, even to a
+ * signed-out visitor, and this screen becomes a plain sign-up / sign-in prompt.
+ *
  * "Create invite" opens a <dialog> for the invite's limits: an expiry date and/or a
  * number of uses, or neither, in which case it works forever. Each allowed use costs
  * one of the allowance; only admins may leave the uses open.
@@ -41,9 +44,11 @@ interface InvitesResponse {
   /** The member's open affiliate link (?ref=), or null if it could not be made. */
   referralLink?: string | null;
   invites: InviteView[];
+  /** Anyone may sign up without an invite (src/lib/open-signups.ts). */
+  signupsOpen?: boolean;
 }
 
-type State = { kind: 'loading' } | { kind: 'signed-out' } | { kind: 'member'; data: InvitesResponse } | { kind: 'error' };
+type State = { kind: 'loading' } | { kind: 'signed-out'; signupsOpen: boolean } | { kind: 'member'; data: InvitesResponse } | { kind: 'error' };
 
 const button = cn(
   'inline-flex items-center justify-center rounded-lg px-4 py-3 font-medium transition-colors',
@@ -109,7 +114,10 @@ export default function InviteOnlyPage(): React.ReactElement {
   const load = useCallback(async () => {
     try {
       const res = await fetch('/api/invites', { cache: 'no-store' });
-      if (res.status === 401) return setState({ kind: 'signed-out' });
+      if (res.status === 401) {
+        const body = (await res.json().catch(() => ({}))) as { signupsOpen?: unknown };
+        return setState({ kind: 'signed-out', signupsOpen: body.signupsOpen === true });
+      }
       if (!res.ok) return setState({ kind: 'error' });
       setState({ kind: 'member', data: (await res.json()) as InvitesResponse });
     } catch {
@@ -181,8 +189,11 @@ export default function InviteOnlyPage(): React.ReactElement {
 
   const signOut = async () => {
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
-    setState({ kind: 'signed-out' });
+    await load();
   };
+
+  const open =
+    state.kind === 'signed-out' ? state.signupsOpen : state.kind === 'member' ? state.data.signupsOpen === true : false;
 
   return (
     <MainLayout>
@@ -192,7 +203,9 @@ export default function InviteOnlyPage(): React.ReactElement {
             <Image src="/logo.svg" alt="BitTorrented" width={256} height={64} className="w-56 h-auto mx-auto" priority />
           </div>
 
-          <h1 className="text-2xl font-bold text-center mb-3">BitTorrented is invite only</h1>
+          <h1 className="text-2xl font-bold text-center mb-3">
+            {open ? 'Sign up or sign in to BitTorrented' : 'BitTorrented is invite only'}
+          </h1>
 
           {state.kind === 'loading' ? <p className="text-center text-text-secondary">Loading…</p> : null}
 
@@ -204,19 +217,30 @@ export default function InviteOnlyPage(): React.ReactElement {
 
           {state.kind === 'signed-out' ? (
             <div className="space-y-6">
-              <p className="text-center text-text-secondary">
-                New accounts need an invite from a member. If someone sent you an invite link or code, you can create
-                your account now.
-              </p>
-              <InviteLanding className="pt-4" />
+              {state.signupsOpen ? (
+                <p className="text-center text-text-secondary">
+                  Signups are open: create a free account, no invite needed.{' '}
+                  <Link href="/signup" className="text-accent-primary hover:underline">Sign up</Link>, or{' '}
+                  <Link href="/login?redirect=%2Ffeatures" className="text-accent-primary hover:underline">sign in</Link>{' '}
+                  if you already have an account.
+                </p>
+              ) : (
+                <p className="text-center text-text-secondary">
+                  New accounts need an invite from a member. If someone sent you an invite link or code, you can create
+                  your account now.
+                </p>
+              )}
+              <InviteLanding open={state.signupsOpen} className="pt-4" />
             </div>
           ) : null}
 
           {state.kind === 'member' ? (
             <div className="space-y-6">
               <p className="text-center text-text-secondary">
-                You&apos;re in. BitTorrented is live and invite only, so new members need an invite from someone
-                already here. <Link href="/" className="text-accent-primary hover:underline">Go to BitTorrented</Link>,
+                {state.data.signupsOpen
+                  ? 'You\u2019re in. Signups are open right now, so anyone can join; an invite still gives you both Premium days. '
+                  : 'You\u2019re in. BitTorrented is live and invite only, so new members need an invite from someone already here. '}
+                <Link href="/" className="text-accent-primary hover:underline">Go to BitTorrented</Link>,
                 or invite people below.
               </p>
 

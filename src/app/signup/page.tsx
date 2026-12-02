@@ -6,6 +6,9 @@
  * User registration with email/password. Invite only: an unused invite code is
  * required (a member's link fills it in from ?invite=). Under the form, InviteLanding says
  * what BitTorrented is, for whoever opened the link.
+ *
+ * Open signups (an /admin switch, src/lib/open-signups.ts): the code becomes optional. One
+ * that is entered is still checked and used, so the inviter still gets the credit.
  */
 
 import { useEffect, useState } from 'react';
@@ -33,11 +36,17 @@ export default function SignupPage(): React.ReactElement {
   const [profileErrors, setProfileErrors] = useState<Partial<Record<ProfileField, string>>>({});
 
   const [success, setSuccess] = useState(false);
+  // Whether anyone may sign up without an invite. /api/invites says so even when signed out.
+  const [signupsOpen, setSignupsOpen] = useState(false);
 
   // An invite link is /signup?invite=ABCDE-FGHJK.
   useEffect(() => {
     const fromLink = new URLSearchParams(window.location.search).get('invite');
     if (fromLink) setInviteCode(fromLink);
+    fetch('/api/invites', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((body: { signupsOpen?: unknown }) => setSignupsOpen(body.signupsOpen === true))
+      .catch(() => undefined);
   }, []);
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
@@ -45,7 +54,7 @@ export default function SignupPage(): React.ReactElement {
     setError(null);
     setProfileErrors({});
 
-    if (!inviteCode.trim()) {
+    if (!inviteCode.trim() && !signupsOpen) {
       setError('An invite code is required to sign up');
       return;
     }
@@ -113,7 +122,9 @@ export default function SignupPage(): React.ReactElement {
               />
             </Link>
             <h1 className="text-2xl font-bold text-text-primary">Create an account</h1>
-            <p className="text-text-secondary mt-1">BitTorrented is invite only</p>
+            <p className="text-text-secondary mt-1">
+              {signupsOpen ? 'Signups are open: no invite needed' : 'BitTorrented is invite only'}
+            </p>
           </div>
 
           {/* Success Message */}
@@ -154,14 +165,14 @@ export default function SignupPage(): React.ReactElement {
 
             <div>
               <label htmlFor="inviteCode" className="block text-sm font-medium text-text-primary mb-1">
-                Invite code
+                {signupsOpen ? 'Invite code (optional)' : 'Invite code'}
               </label>
               <input
                 id="inviteCode"
                 type="text"
                 value={inviteCode}
                 onChange={(e) => setInviteCode(e.target.value)}
-                required
+                required={!signupsOpen}
                 autoComplete="off"
                 autoCapitalize="characters"
                 spellCheck={false}
@@ -172,7 +183,11 @@ export default function SignupPage(): React.ReactElement {
                 )}
                 placeholder="ABCDE-FGHJK"
               />
-              <p className="mt-1 text-xs text-text-muted">From a member&apos;s invite link or message</p>
+              <p className="mt-1 text-xs text-text-muted">
+                {signupsOpen
+                  ? 'Got one from a member? Enter it so you both get the invite bonus.'
+                  : 'From a member\u2019s invite link or message'}
+              </p>
             </div>
 
             <div>
@@ -299,7 +314,7 @@ export default function SignupPage(): React.ReactElement {
             <span>Sign in with CoinPay</span>
           </a>
           <p className="mt-2 text-center text-xs text-text-muted">
-            Already a member with CoinPay connected? Sign in with it. New here? Create the account with your invite, then connect CoinPay in Settings.
+            Already a member with CoinPay connected? Sign in with it. New here? Create the account{signupsOpen ? '' : ' with your invite'}, then connect CoinPay in Settings.
           </p>
 
           {/* Sign in link */}
@@ -314,7 +329,7 @@ export default function SignupPage(): React.ReactElement {
         </div>
 
         {/* Someone opening an invite link may not know what it is for. */}
-        {success ? null : <InviteLanding actions={false} className="mt-16 w-full max-w-3xl" />}
+        {success ? null : <InviteLanding actions={false} open={signupsOpen} className="mt-16 w-full max-w-3xl" />}
       </div>
     </MainLayout>
   );

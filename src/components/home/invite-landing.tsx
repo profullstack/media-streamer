@@ -58,6 +58,12 @@ const PLANS = [
   { name: 'Family', price: '$9.99', period: 'a year', note: 'Everything below, for up to 10 people' },
 ];
 
+const OPEN_STEPS = [
+  'Create your account: no invite needed right now.',
+  'You start with a 3-day trial of every plan feature.',
+  'Keep it for $4.99 a year, or stay on the free account. You get 5 invites of your own every month.',
+];
+
 const STEPS = [
   'A member sends you an invite link or code.',
   'Create your account with it. You start with a 3-day trial of every plan feature.',
@@ -69,10 +75,12 @@ const button = 'inline-flex items-center justify-center rounded-lg px-5 py-3 fon
 interface InviteLandingProps {
   /** Show the sign-up and sign-in buttons. Off under the signup form, which is the call to action. */
   actions?: boolean;
+  /** Signups are open (src/lib/open-signups.ts): no invite wording, a plain sign-up button. */
+  open?: boolean;
   className?: string;
 }
 
-export function InviteLanding({ actions = true, className }: InviteLandingProps): React.ReactElement {
+export function InviteLanding({ actions = true, open = false, className }: InviteLandingProps): React.ReactElement {
   return (
     <div className={cn('space-y-12 text-left', className)}>
       <section className="text-center space-y-4">
@@ -85,7 +93,8 @@ export function InviteLanding({ actions = true, className }: InviteLandingProps)
         {actions ? (
           <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
             <Link href="/signup" className={cn(button, 'bg-accent-primary text-white hover:bg-accent-primary/90')}>
-              <Ticket className="mr-2 h-5 w-5" aria-hidden />I have an invite
+              <Ticket className="mr-2 h-5 w-5" aria-hidden />
+              {open ? 'Create a free account' : 'I have an invite'}
             </Link>
             <Link
               href="/pricing"
@@ -160,10 +169,12 @@ export function InviteLanding({ actions = true, className }: InviteLandingProps)
       <section className="rounded-xl border border-border-default bg-bg-secondary p-6">
         <h3 className="mb-4 text-lg font-semibold">How to get in</h3>
         <p className="mb-4 text-sm text-text-secondary">
-          Accounts are invite only: we are growing it slowly, one member vouching for the next.
+          {open
+            ? 'Signups are open: anyone can create an account.'
+            : 'Accounts are invite only: we are growing it slowly, one member vouching for the next.'}
         </p>
         <ol className="space-y-2 text-sm">
-          {STEPS.map((step, i) => (
+          {(open ? OPEN_STEPS : STEPS).map((step, i) => (
             <li key={step} className="flex gap-3">
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent-primary/15 text-xs font-semibold text-accent-primary">
                 {i + 1}

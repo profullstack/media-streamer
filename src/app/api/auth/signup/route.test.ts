@@ -12,6 +12,9 @@ const mockSignUp = vi.fn();
 const mockFrom = vi.fn();
 
 const mockIsOpenInvite = vi.fn();
+const mockSignupsOpen = vi.fn();
+
+vi.mock('@/lib/open-signups', () => ({ signupsOpen: () => mockSignupsOpen() }));
 
 vi.mock('@/lib/rewards', () => ({ ensureInviteBonus: vi.fn(async () => null), attributeSignup: vi.fn(async () => undefined) }));
 vi.mock('@/lib/invites', async (importOriginal) => ({
@@ -32,6 +35,7 @@ describe('Signup API - POST /api/auth/signup', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockIsOpenInvite.mockResolvedValue(true);
+    mockSignupsOpen.mockResolvedValue(false);
   });
 
   afterEach(() => {
@@ -317,6 +321,50 @@ describe('Signup API - POST /api/auth/signup', () => {
       expect((await res.json()).error).toMatch(/invalid, expired or used up/i);
       expect(mockIsOpenInvite).toHaveBeenCalledWith(expect.anything(), 'ZZZZZZZZZZ');
       expect(mockSignUp).not.toHaveBeenCalled();
+    });
+
+    describe('with signups opened by an admin', () => {
+      const created = { data: { user: { id: 'user-9', email: 'test@example.com', email_confirmed_at: null }, session: null }, error: null };
+      const quietDb = () => {
+        mockFrom.mockReturnValue({
+          select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ neq: vi.fn().mockResolvedValue({ data: [], error: null }) }) }),
+          upsert: vi.fn().mockResolvedValue({ error: null }),
+        });
+      };
+
+      it('creates an account without an invite code', async () => {
+        mockSignupsOpen.mockResolvedValue(true);
+        mockSignUp.mockResolvedValue(created);
+        quietDb();
+        const res = await post({ email: 'test@example.com', password: 'Password123!', first_name: 'Test', last_name: 'User' });
+        expect(res.status).toBe(201);
+        expect(mockIsOpenInvite).not.toHaveBeenCalled();
+        const data = mockSignUp.mock.calls[0][0].options.data as Record<string, unknown>;
+        expect(data.invite_code).toBeUndefined();
+      });
+
+      it('still checks and passes on a code that is given', async () => {
+        mockSignupsOpen.mockResolvedValue(true);
+        mockIsOpenInvite.mockResolvedValue(false);
+        const bad = await post({ email: 'test@example.com', password: 'Password123!', inviteCode: 'ZZZZZ-ZZZZZ', first_name: 'Test', last_name: 'User' });
+        expect(bad.status).toBe(400);
+        expect(mockSignUp).not.toHaveBeenCalled();
+
+        mockIsOpenInvite.mockResolvedValue(true);
+        mockSignUp.mockResolvedValue(created);
+        quietDb();
+        const ok = await post({ email: 'test@example.com', password: 'Password123!', inviteCode: 'ABCDE-FGHJK', first_name: 'Test', last_name: 'User' });
+        expect(ok.status).toBe(201);
+        expect(mockSignUp.mock.calls[0][0].options.data.invite_code).toBe('ABCDEFGHJK');
+      });
+
+      it('says an invite is required if signups closed before the insert', async () => {
+        mockSignupsOpen.mockResolvedValue(true);
+        mockSignUp.mockResolvedValue({ data: { user: null }, error: { message: 'Database error saving new user' } });
+        const res = await post({ email: 'test@example.com', password: 'Password123!', first_name: 'Test', last_name: 'User' });
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toMatch(/invite code is required/i);
+      });
     });
 
     it('reports the trigger refusing a code that was used in the meantime', async () => {
