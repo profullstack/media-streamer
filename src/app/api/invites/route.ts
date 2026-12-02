@@ -7,8 +7,8 @@
  *                       null means no limit. Each allowed use costs one of the 5 a month (unused
  *                       ones carry over); admins are unlimited and only they may leave uses open.
  *
- * Signed-in members only, except that GET tells a signed-out visitor (401) whether signups
- * are open (src/lib/open-signups.ts), which is how /invite-only and /signup know. The allowance is enforced by create_invite() in the database
+ * Signed-in members only (a signed-out visitor reads the open-signups flag from
+ * /api/public/signups instead). GET also says whether signups are open. The allowance is enforced by create_invite() in the database
  * under a per-member lock, not here; see src/lib/invites.ts.
  */
 

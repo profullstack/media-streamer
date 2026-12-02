@@ -31,7 +31,7 @@ describe('invite-only gate and open signups', () => {
     const { error } = await res.json();
     expect(error).not.toMatch(/invite/);
     expect(error).toMatch(/\/signup/);
-    // Pages still go to the sign-in screen (which reads the setting itself).
+    // Pages still go to the sign-in screen (which reads /api/public/signups).
     const page = await get('/dht');
     expect(page.status).toBe(307);
     expect(page.headers.get('location')).toBe('https://bittorrented.com/invite-only');

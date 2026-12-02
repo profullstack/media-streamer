@@ -115,8 +115,11 @@ export default function InviteOnlyPage(): React.ReactElement {
     try {
       const res = await fetch('/api/invites', { cache: 'no-store' });
       if (res.status === 401) {
-        const body = (await res.json().catch(() => ({}))) as { signupsOpen?: unknown };
-        return setState({ kind: 'signed-out', signupsOpen: body.signupsOpen === true });
+        // The members gate answers /api/invites for a signed-out visitor, so ask the public flag.
+        const flag = await fetch('/api/public/signups', { cache: 'no-store' })
+          .then((r) => r.json() as Promise<{ open?: unknown }>)
+          .catch(() => ({ open: false }));
+        return setState({ kind: 'signed-out', signupsOpen: flag.open === true });
       }
       if (!res.ok) return setState({ kind: 'error' });
       setState({ kind: 'member', data: (await res.json()) as InvitesResponse });
