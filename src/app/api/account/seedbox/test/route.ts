@@ -5,6 +5,7 @@ import { loadSeedboxForRequest } from '@/lib/seedbox';
 import { buildAuthHeaders } from '@/lib/seedbox/http-transport';
 import { filesAuthHeaders } from '@/lib/seedbox/files';
 import { describeFetchError } from '@/lib/seedbox/fetch-error';
+import { withVaultErrors } from '@/lib/vault/route';
 
 // Probe the account's seedbox end to end:
 //  - reachable: did the port answer at all? (network error/timeout => firewall
@@ -53,7 +54,9 @@ async function probe(
   }
 }
 
-export async function GET(request: NextRequest): Promise<NextResponse> {
+// A locked key vault (the box's token and SSH key are sealed in it) is a 423
+// "unlock to resume", not a 500 that reads as a lost connection (2026-12-02).
+async function handleGET(request: NextRequest): Promise<NextResponse> {
   const user = await getCurrentUser();
   if (!user) {
     return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
@@ -94,3 +97,5 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } });
 }
+
+export const GET = withVaultErrors(handleGET);

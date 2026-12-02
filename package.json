@@ -136,7 +136,8 @@
       "bittorrent-tracker>undici": "^7.16.0",
       "mpegts.js>webworkify-webpack": "2.1.5",
       "basic-ftp": "^5.2.0",
-      "epubjs>@xmldom/xmldom": "^0.8.15"
+      "epubjs>@xmldom/xmldom": "^0.8.15",
+      "cross-spawn": "^7.1.2"
     }
   }
 }
