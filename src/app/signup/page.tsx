@@ -36,16 +36,16 @@ export default function SignupPage(): React.ReactElement {
   const [profileErrors, setProfileErrors] = useState<Partial<Record<ProfileField, string>>>({});
 
   const [success, setSuccess] = useState(false);
-  // Whether anyone may sign up without an invite. /api/invites says so even when signed out.
+  // Whether anyone may sign up without an invite (public: /api/public/signups).
   const [signupsOpen, setSignupsOpen] = useState(false);
 
   // An invite link is /signup?invite=ABCDE-FGHJK.
   useEffect(() => {
     const fromLink = new URLSearchParams(window.location.search).get('invite');
     if (fromLink) setInviteCode(fromLink);
-    fetch('/api/invites', { cache: 'no-store' })
+    fetch('/api/public/signups', { cache: 'no-store' })
       .then((res) => res.json())
-      .then((body: { signupsOpen?: unknown }) => setSignupsOpen(body.signupsOpen === true))
+      .then((body: { open?: unknown }) => setSignupsOpen(body.open === true))
       .catch(() => undefined);
   }, []);
 
