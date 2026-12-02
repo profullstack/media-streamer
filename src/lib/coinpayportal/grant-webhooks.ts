@@ -14,9 +14,11 @@
 import { handleVodWebhook } from '@/lib/vod';
 import { handleShareWebhook } from '@/lib/seedbox/shares';
 import { handleIptvShareWebhook } from '@/lib/iptv/shares';
+import { getRentalService } from '@/lib/seedbox/rental/service';
 
 /** The `metadata.type` each grant checkout sets, as stored on the CoinPay payment. */
-export const GRANT_KINDS = ['vod', 'seedbox_share', 'iptv_share'] as const;
+// seedbox_gb: a prepaid GB pack for the BitTorrented seedbox (src/lib/seedbox/rental).
+export const GRANT_KINDS = ['vod', 'seedbox_share', 'iptv_share', 'seedbox_gb'] as const;
 export type GrantKind = (typeof GRANT_KINDS)[number];
 
 export function grantKindOf(metadata: Record<string, unknown> | null | undefined): GrantKind | null {
@@ -55,5 +57,7 @@ export async function dispatchGrantWebhook(kind: GrantKind, input: GrantWebhookI
       return handleShareWebhook(payload);
     case 'iptv_share':
       return handleIptvShareWebhook(payload);
+    case 'seedbox_gb':
+      return getRentalService().handleWebhook({ type: payload.type, paymentId: payload.paymentId });
   }
 }

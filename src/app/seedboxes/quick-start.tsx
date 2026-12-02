@@ -3,7 +3,7 @@
 /**
  * Seedbox quick start: from "I have no box" to torlink running, in three steps.
  *
- *  1. Pick a box (prices from r4ck.dev), or use one you have.
+ *  1. Rent ours by the GB, or use a box you have.
  *  2. Type its address. We make an SSH key for it and hand back one line to paste on
  *     the box. No private key to find, no password given to us.
  *  3. One button checks the connection and installs torlink.
@@ -13,7 +13,7 @@
  */
 
 import { useCallback, useState } from 'react';
-import { ServerOffers } from '@/components/seedbox/server-offers';
+import { RentalOffers } from '@/components/seedbox/rental-offers';
 import { cn } from '@/lib/utils';
 
 interface ConnectLine {
@@ -76,7 +76,7 @@ function CopyLine({ label, value }: { label: string; value: string }): React.Rea
   );
 }
 
-export function QuickStart({ onReady }: { onReady?: () => void }): React.ReactElement {
+export function QuickStart({ onReady, onRent }: { onReady?: () => void; onRent?: () => void }): React.ReactElement {
   const [host, setHost] = useState('');
   const [user, setUser] = useState('root');
   const [port, setPort] = useState('22');
@@ -159,8 +159,8 @@ export function QuickStart({ onReady }: { onReady?: () => void }): React.ReactEl
       </div>
 
       <div className={card}>
-        <StepHeading n={1} title="Get a box, or use one you have" />
-        <ServerOffers />
+        <StepHeading n={1} title="Rent ours, or use a box you have" />
+        <RentalOffers onRent={onRent} />
       </div>
 
       <div className={card}>

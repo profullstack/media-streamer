@@ -84,8 +84,8 @@ const INVITE_ONLY_OPEN = [
   '/pricing',
   '/features',
   '/api/supported-coins',
-  // Published server prices from r4ck.dev, shown on /features (src/lib/r4ck/offers.ts).
-  '/api/public/server-offers',
+  // Our own seedbox capacity and its per-GB price, shown on /features (src/lib/seedbox/rental).
+  '/api/public/seedbox-hosts',
   // Whether signups are open (src/lib/open-signups.ts): /invite-only and /signup ask it.
   '/api/public/signups',
   // The torlink installer people run on their own machines (and `c0mpute plugin

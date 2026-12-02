@@ -15,6 +15,17 @@ export async function register(): Promise<void> {
     if (env['SUPABASE_SERVICE_ROLE_KEY'] && env['SUPABASE_URL']) {
       const { startWebhooks } = await import('@/lib/webhooks/hub');
       startWebhooks();
+
+      // BitTorrented seedbox (prepaid per GB): charge finished torrents and pause
+      // renters who ran out, once a minute. Idempotent per torrent, so a second
+      // process or a missed tick cannot double-charge (src/lib/seedbox/rental).
+      if (env['SEEDBOX_RENTAL_ADD_API_URL']) {
+        const { getRentalService } = await import('@/lib/seedbox/rental/service');
+        const timer = setInterval(() => {
+          void getRentalService().meterAll().catch(() => {});
+        }, 60_000);
+        timer.unref?.();
+      }
     }
   }
   // SiriusXM sessions refresh on demand in the radio API.
