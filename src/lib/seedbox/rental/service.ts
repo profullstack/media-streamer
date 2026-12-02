@@ -24,7 +24,7 @@ import { GB_PACKS, canAddTorrent, isGbPack, packPriceUsd, remainingGb } from './
 import { supabaseRentalRepo, type RentalRepo, type RentalTorrent } from './repository';
 import { RENTAL_TERMS_VERSION } from './terms';
 import { isCoinPayPaymentUrl } from './checkout-url';
-import { TorlinkClient, type FileEntry, type TorlinkTorrent } from './torlink';
+import { TorlinkClient, torlinkMagnet, type FileEntry, type TorlinkTorrent } from './torlink';
 
 export const GB_PAYMENT_TYPE = 'seedbox_gb';
 
@@ -197,7 +197,7 @@ export function createRentalService(deps: RentalDeps) {
     const host = await pickHost();
     const torlink = host ? client(host) : null;
     if (!host || !torlink) throw new RentalError('No seedbox capacity is open right now', 503);
-    const sent = await torlink.add(magnetInput.trim());
+    const sent = await torlink.add(torlinkMagnet(magnetInput, parsed.infohash));
     if (!sent.ok) throw new RentalError(sent.message, 502);
     const label = parsed.name ? parsed.name.slice(0, 200) : null;
     return repo.upsertTorrent({ userId, hostId: host.id, infohash: parsed.infohash, label });

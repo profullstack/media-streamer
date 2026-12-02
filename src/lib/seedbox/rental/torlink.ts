@@ -46,6 +46,24 @@ export interface SizedTree {
 const MAX_DEPTH = 10;
 const MAX_ENTRIES = 10_000;
 
+const TORLINK_MAGNET_KEYS = new Set(['dn', 'tr', 'ws']);
+
+/**
+ * The magnet as torlink 1.11 accepts it: `xt` as the lowercase hex infohash, then only
+ * `dn`, `tr` and `ws`. torlink answers 400 "invalid magnet or info hash" to a valid magnet
+ * that carries `xs` (exact source), which many magnets do (2026-12-02: Sintel's magnet from
+ * webtorrent.io was refused live). Indexed keys (`tr.1`) are folded to their base name.
+ */
+export function torlinkMagnet(raw: string, infohash: string): string {
+  const query = raw.trim().replace(/^magnet:\?/i, '');
+  const parts = [`xt=urn:btih:${infohash.toLowerCase()}`];
+  for (const [key, value] of new URLSearchParams(query)) {
+    const base = key.toLowerCase().replace(/\.\d+$/, '');
+    if (TORLINK_MAGNET_KEYS.has(base) && value) parts.push(`${base}=${encodeURIComponent(value)}`);
+  }
+  return `magnet:?${parts.join('&')}`;
+}
+
 function withTimeout(ms: number): { signal: AbortSignal; done: () => void } {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
@@ -112,6 +130,7 @@ export class TorlinkClient {
     }
   }
 
+  /** POST /add. Pass the magnet through torlinkMagnet first: torlink 1.11 refuses some valid params. */
   async add(magnet: string): Promise<{ ok: boolean; message: string }> {
     const t = withTimeout(15000);
     try {
