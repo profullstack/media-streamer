@@ -20,6 +20,7 @@ import { gateway, hasSessionCookie } from '@/lib/crawl-gateway';
 import { meter } from '@/lib/throttle';
 import { CAST_TOKEN_PARAM, isCastablePath, verifyCastToken } from '@/lib/cast/token';
 import { SITE_OFFLINE, offlineResponse, openWhileInviteOnly, stillServed } from '@/lib/site-offline';
+import { signupsOpen } from '@/lib/open-signups';
 import { LEGAL_MODE, goneResponse, legallyServed, paidFeatureFor, upgradeResponse } from '@/lib/legal-mode';
 import { type Access, castAccess, isSignInPath, requestAccess } from '@/lib/admin-gate';
 
@@ -613,7 +614,10 @@ export async function proxy(request: NextRequest): Promise<Response> {
     !openWhileInviteOnly(request.nextUrl.pathname) &&
     !(await whoIs()).member
   ) {
-    return asNext(offlineResponse(request.nextUrl.pathname, request.url));
+    // Open signups only change the API's wording; a page goes to /invite-only either way,
+    // and that page reads the setting itself.
+    const path = request.nextUrl.pathname;
+    return asNext(offlineResponse(path, request.url, path.startsWith('/api/') && (await signupsOpen())));
   }
 
   // --- 0b. Legal mode: only reviewed features are served (see src/lib/legal-mode.ts) ---

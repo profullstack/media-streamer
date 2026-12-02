@@ -16,6 +16,7 @@ import { isOpenInvite, normalizeInviteCode } from '@/lib/invites';
 import { COLUMNS, validateProfile, saveSignupProfile } from '@profullstack/profile';
 import { contactProfileStore } from '@/lib/contact-profile';
 import { attributeSignup } from '@/lib/rewards';
+import { signupsOpen } from '@/lib/open-signups';
 
 /**
  * Request body for signup
@@ -74,7 +75,8 @@ function getBaseUrl(request: NextRequest): string {
  * - email: (required) User's email address
  * - password: (required) Password (min 8 characters)
  * - name: (optional) Display name
- * - inviteCode: (required) An unused invite; the site is invite only
+ * - inviteCode: An unused invite. Required while the site is invite only; optional when an
+ *   admin has opened signups (src/lib/open-signups.ts), and still checked when given
  *
  * Returns:
  * - 201: User created, confirmation email sent
@@ -127,9 +129,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     );
   }
 
-  // Invite only. This check is for a clear message; the a_consume_invite_on_signup
-  // trigger on auth.users is what enforces it, for this route and every other way in.
-  if (!inviteCode) {
+  // Invite only, unless an admin opened signups. This check is for a clear message; the
+  // a_consume_invite_on_signup trigger on auth.users is what enforces it, for this route
+  // and every other way in.
+  if (!inviteCode && !(await signupsOpen())) {
     return NextResponse.json(
       { error: 'An invite code is required to sign up' },
       { status: 400 }
@@ -153,7 +156,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const supabase = createServerClient();
   const baseUrl = getBaseUrl(request);
 
-  if (!(await isOpenInvite(supabase, inviteCode))) {
+  // A code that is given is checked even while signups are open: the trigger consumes it.
+  if (inviteCode && !(await isOpenInvite(supabase, inviteCode))) {
     return NextResponse.json(
       { error: 'That invite code is invalid, expired or used up' },
       { status: 400 }
@@ -168,7 +172,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       emailRedirectTo: `${baseUrl}/login?confirmed=true`,
       data: {
         display_name: name ?? undefined,
-        invite_code: inviteCode,
+        invite_code: inviteCode || undefined,
         first_name: profileCheck.profile.first_name ?? undefined,
         last_name: profileCheck.profile.last_name ?? undefined,
         company_domain: profileCheck.profile.company_domain ?? undefined,
@@ -181,6 +185,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   // Handle signup errors
   if (signUpError) {
     console.error('[Signup] Supabase error:', signUpError.message);
+
+    // No code, and signups closed again between our check and the insert.
+    if (!inviteCode && (signUpError.message.includes('invite_') || signUpError.message.includes('Database error saving new user'))) {
+      return NextResponse.json(
+        { error: 'An invite code is required to sign up' },
+        { status: 400 }
+      );
+    }
 
     // The trigger refused the code: someone used it between our check and the insert.
     if (signUpError.message.includes('invite_') || signUpError.message.includes('Database error saving new user')) {

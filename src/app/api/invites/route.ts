@@ -7,7 +7,8 @@
  *                       null means no limit. Each allowed use costs one of the 5 a month (unused
  *                       ones carry over); admins are unlimited and only they may leave uses open.
  *
- * Signed-in members only. The allowance is enforced by create_invite() in the database
+ * Signed-in members only, except that GET tells a signed-out visitor (401) whether signups
+ * are open (src/lib/open-signups.ts), which is how /invite-only and /signup know. The allowance is enforced by create_invite() in the database
  * under a per-member lock, not here; see src/lib/invites.ts.
  */
 
@@ -29,6 +30,7 @@ import {
   type Invite,
 } from '@/lib/invites';
 import { INVITE_BONUS_DAYS, INVITER_MONTHLY_CAP, affiliateLink } from '@/lib/rewards';
+import { signupsOpen } from '@/lib/open-signups';
 
 export const dynamic = 'force-dynamic';
 
@@ -62,12 +64,18 @@ async function caller(request: NextRequest) {
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const me = await caller(request);
-  if (!me) return NextResponse.json({ error: 'Sign in required' }, { status: 401, headers: NO_STORE });
+  if (!me) {
+    return NextResponse.json(
+      { error: 'Sign in required', signupsOpen: await signupsOpen() },
+      { status: 401, headers: NO_STORE }
+    );
+  }
   try {
     const client = getServerClient();
-    const [invites, remaining] = await Promise.all([
+    const [invites, remaining, open] = await Promise.all([
       listInvites(client, me.id),
       me.isAdmin ? Promise.resolve(null) : inviteBalance(client, me.id),
+      signupsOpen(),
     ]);
     const base = origin(request);
     // The affiliate link is extra: if it cannot be made, the invites still load.
@@ -84,6 +92,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         bonusMonthlyCap: INVITER_MONTHLY_CAP,
         referralLink,
         invites: invites.map((i) => present(i, base)),
+        signupsOpen: open,
       },
       { headers: NO_STORE }
     );

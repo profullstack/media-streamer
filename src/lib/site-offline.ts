@@ -98,14 +98,19 @@ export function openWhileInviteOnly(pathname: string): boolean {
 /**
  * Pages go to the invite-only screen; the API answers 401, since signing in is
  * what lets a caller through.
+ *
+ * Open signups (src/lib/open-signups.ts, an /admin switch): the wall stays, since the site
+ * is still for members, but it is a plain sign-up or sign-in prompt instead of "invite
+ * only". The page at /invite-only reads the same setting and drops the invite wording, so
+ * the homepage the ring and ad.network verifiers read is unchanged.
  */
-export function offlineResponse(pathname: string, requestUrl: string | URL): Response {
+export function offlineResponse(pathname: string, requestUrl: string | URL, signupsOpen = false): Response {
   const headers = { 'cache-control': 'no-store' };
   if (pathname.startsWith('/api/')) {
-    return Response.json(
-      { error: 'BitTorrented is invite only. Sign in, or sign up with an invite.' },
-      { status: 401, headers }
-    );
+    const error = signupsOpen
+      ? 'Sign in required. Sign in, or create a free account at /signup.'
+      : 'BitTorrented is invite only. Sign in, or sign up with an invite.';
+    return Response.json({ error }, { status: 401, headers });
   }
   // Absolute: Next.js answers 500 "Invalid URL" for a relative Location from the proxy.
   const location = new URL(INVITE_ONLY_PAGE, requestUrl).toString();
