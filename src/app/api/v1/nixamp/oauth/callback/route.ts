@@ -18,6 +18,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isVaultLockedError } from '@/lib/vault';
 import { getCurrentUser } from '@/lib/auth';
+import { connectAfterLoginPath } from '@/lib/connect-after-login';
 import {
   AUTH_COOKIE_MAX_AGE,
   AUTH_COOKIE_NAME,
@@ -45,7 +46,10 @@ function back(origin: string, params: Record<string, string>, to = SETTINGS): Ne
 
 /** A refusal on the way in goes to the login page, which knows how to say it. */
 function refuse(origin: string, reason: string, redirect: string): NextResponse {
-  return back(origin, { nixamp_error: reason, redirect }, '/login');
+  // Nobody here has connected this nixamp account: one email sign-in, and the
+  // login page's redirect connects it to the account that signed in.
+  const onward = reason === 'not_connected' ? connectAfterLoginPath('nixamp', redirect) : redirect;
+  return back(origin, { nixamp_error: reason, redirect: onward }, '/login');
 }
 
 export async function GET(request: NextRequest): Promise<Response> {
@@ -61,7 +65,7 @@ export async function GET(request: NextRequest): Promise<Response> {
   }
 
   const cookie = request.cookies.get(NIXAMP_OAUTH_STATE_COOKIE)?.value;
-  let kept: { state?: string; verifier?: string; redirect?: string; signin?: boolean } = {};
+  let kept: { state?: string; verifier?: string; redirect?: string; signin?: boolean; identity?: boolean } = {};
   try {
     kept = cookie ? (JSON.parse(cookie) as typeof kept) : {};
   } catch {
@@ -119,7 +123,8 @@ export async function GET(request: NextRequest): Promise<Response> {
       scopes: tokens.scope ? tokens.scope.split(' ').filter(Boolean) : [],
       // Tokens are sealed under the user's key vault. Signing in must still
       // work while it is locked: keep the identity, store no tokens.
-      identityOnlyWhenLocked: signin,
+      // The same holds for the connect that follows a first email sign-in.
+      identityOnlyWhenLocked: signin || kept.identity === true,
     });
 
     // Home is wherever they were going: the party they were sent to, or the
