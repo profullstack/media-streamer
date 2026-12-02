@@ -258,7 +258,12 @@ export function SeedboxSection({
     setStatus(null);
     try {
       const res = await fetch(withId('/api/account/seedbox/test'));
-      const data = (await res.json().catch(() => ({}))) as SeedboxProbeResult;
+      const data = (await res.json().catch(() => ({}))) as SeedboxProbeResult & { error?: string };
+      // A locked key vault (423) or any other refusal is a message, not an empty probe.
+      if (!res.ok) {
+        setStatus({ ok: false, message: data.error ?? `Test failed (HTTP ${res.status})` });
+        return;
+      }
       setTestResult(data);
     } catch (err) {
       setStatus({ ok: false, message: err instanceof Error ? err.message : 'Test failed' });

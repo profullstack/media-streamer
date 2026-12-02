@@ -292,7 +292,10 @@ function ConnectWithCode({ onReady }: { onReady?: () => void }): React.ReactElem
       const probe = await fetch(`/api/account/seedbox/test?id=${encodeURIComponent(body.id)}`, { cache: 'no-store' });
       const seen = (await probe.json().catch(() => ({}))) as {
         http?: { reachable?: boolean; authorized?: boolean; error?: string };
+        error?: string;
       };
+      // A locked key vault (423) is not "the box did not answer": say so, with where to fix it.
+      if (!probe.ok) throw new Error(seen.error ?? `Could not test the box (HTTP ${probe.status}).`);
       if (seen.http?.reachable && seen.http.authorized) {
         setDone('Connected. The box answered and accepted its token.');
         setCode('');
