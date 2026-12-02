@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { DMCA_CONTACT_EMAIL, RENTAL_TERMS, RENTAL_TERMS_VERSION } from '@/lib/seedbox/rental/terms';
 import { formatGb, formatUsd } from '@/lib/seedbox/rental/pricing';
+import { COINPAY_ORIGIN, isCoinPayPaymentUrl } from '@/lib/seedbox/rental/checkout-url';
 import { cn } from '@/lib/utils';
 
 interface Overview {
@@ -168,7 +169,10 @@ export function HostedSeedbox(): React.ReactElement {
           body: JSON.stringify({ gb }),
         })
       );
-      window.location.href = body.paymentUrl;
+      // Only ever CoinPay's own payment page, rebuilt from its path on the fixed origin.
+      if (!isCoinPayPaymentUrl(body.paymentUrl)) throw new Error('Checkout is not available right now');
+      const target = new URL(new URL(body.paymentUrl).pathname, COINPAY_ORIGIN);
+      window.location.assign(target.toString());
     });
 
   const add = () =>

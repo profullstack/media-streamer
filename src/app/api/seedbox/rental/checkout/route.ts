@@ -15,11 +15,7 @@ export async function POST(request: NextRequest): Promise<Response> {
   if (!user) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
   const body = (await request.json().catch(() => ({}))) as { gb?: unknown; blockchain?: unknown };
   try {
-    const out = await getRentalService().checkout(user.id, {
-      gb: body.gb,
-      blockchain: body.blockchain,
-      origin: request.nextUrl.origin,
-    });
+    const out = await getRentalService().checkout(user.id, { gb: body.gb, blockchain: body.blockchain });
     return NextResponse.json(out);
   } catch (error) {
     return rentalErrorResponse(error);

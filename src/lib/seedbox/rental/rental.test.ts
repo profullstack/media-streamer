@@ -17,6 +17,7 @@ import {
 } from './pricing';
 import { RentalError, createRentalService, type RentalService } from './service';
 import { RENTAL_TERMS_VERSION } from './terms';
+import { isCoinPayPaymentUrl } from './checkout-url';
 
 const HASH_A = 'a'.repeat(40);
 const HASH_B = 'b'.repeat(40);
@@ -165,6 +166,16 @@ describe('pricing', () => {
   });
 });
 
+describe('checkout url', () => {
+  it('only accepts CoinPay payment pages', () => {
+    expect(isCoinPayPaymentUrl('https://coinpayportal.com/pay/abc')).toBe(true);
+    expect(isCoinPayPaymentUrl('https://evil.test/pay/abc')).toBe(false);
+    expect(isCoinPayPaymentUrl('https://coinpayportal.com.evil.test/pay/abc')).toBe(false);
+    expect(isCoinPayPaymentUrl('javascript:alert(1)')).toBe(false);
+    expect(isCoinPayPaymentUrl(null)).toBe(false);
+  });
+});
+
 describe('hosts', () => {
   const env = (n: string) => ENV[n];
 
@@ -208,7 +219,7 @@ describe('rental service', () => {
       fetchImpl: tl.fetch as typeof fetch,
       createPayment: async () => {
         payments += 1;
-        return { payment: { id: `pay-${payments}` }, paymentUrl: `https://pay.test/${payments}` };
+        return { payment: { id: `pay-${payments}` }, paymentUrl: `https://coinpayportal.com/pay/pay-${payments}` };
       },
     });
   });

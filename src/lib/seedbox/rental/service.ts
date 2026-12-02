@@ -23,6 +23,7 @@ import { connectHost, processEnv, toPublicHost, type EnvReader, type PublicRenta
 import { GB_PACKS, canAddTorrent, isGbPack, packPriceUsd, remainingGb } from './pricing';
 import { supabaseRentalRepo, type RentalRepo, type RentalTorrent } from './repository';
 import { RENTAL_TERMS_VERSION } from './terms';
+import { isCoinPayPaymentUrl } from './checkout-url';
 import { TorlinkClient, type FileEntry, type TorlinkTorrent } from './torlink';
 
 export const GB_PAYMENT_TYPE = 'seedbox_gb';
@@ -77,8 +78,9 @@ export interface RenterTorrent {
 
 const LOW_FEE: CryptoBlockchain[] = ['SOL', 'USDC_SOL', 'POL', 'USDC_POL'];
 
-function appBaseUrl(origin?: string): string {
-  return (process.env.NEXT_PUBLIC_APP_URL || origin || '').replace(/\/+$/, '');
+/** Our public URL, from config only (never from the request), for CoinPay's return link. */
+function appBaseUrl(): string {
+  return (process.env.NEXT_PUBLIC_APP_URL || 'https://bittorrented.com').replace(/\/+$/, '');
 }
 
 export function createRentalService(deps: RentalDeps) {
@@ -130,7 +132,7 @@ export function createRentalService(deps: RentalDeps) {
 
   async function checkout(
     userId: string,
-    input: { gb: unknown; hostId?: string | null; blockchain?: unknown; origin?: string }
+    input: { gb: unknown; hostId?: string | null; blockchain?: unknown }
   ): Promise<{ paymentUrl: string; orderId: string; amountUsd: number }> {
     await requireTerms(userId);
     if (!isGbPack(input.gb)) throw new RentalError(`Choose a pack of ${GB_PACKS.join(', ')} GB`, 400);
@@ -149,16 +151,17 @@ export function createRentalService(deps: RentalDeps) {
       typeof input.blockchain === 'string' && (LOW_FEE as string[]).includes(input.blockchain)
         ? (input.blockchain as CryptoBlockchain)
         : 'SOL';
-    const base = appBaseUrl(input.origin);
+    const base = appBaseUrl();
     const payment = await deps.createPayment({
       amount: amountUsd,
       blockchain,
       description: `BitTorrented seedbox: ${input.gb} GB`,
       metadata: { type: GB_PAYMENT_TYPE, orderId: order.id },
-      webhookUrl: base ? `${base}/api/webhooks/coinpayportal` : undefined,
-      redirectUrl: base ? `${base}/seedboxes?tab=hosted&order=${order.id}` : undefined,
+      webhookUrl: `${base}/api/webhooks/coinpayportal`,
+      redirectUrl: `${base}/seedboxes?tab=hosted&order=${order.id}`,
     });
     await repo.setOrderPaymentId(order.id, payment.payment.id);
+    if (!isCoinPayPaymentUrl(payment.paymentUrl)) throw new RentalError('Checkout is not available right now', 502);
     return { paymentUrl: payment.paymentUrl, orderId: order.id, amountUsd };
   }
 
