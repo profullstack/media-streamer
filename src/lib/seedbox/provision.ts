@@ -375,7 +375,19 @@ stop_torlink(){
   fi
   # Only now that nothing will restart them: kill any stray processes.
   # Match both spellings: the npm bin ("torlnk") and a local checkout ("torlink").
-  pkill -f 'torli?nk' 2>/dev/null || sudo -n pkill -f 'torli?nk' 2>/dev/null || true
+  # Never this installer's own process chain: \`c0mpute plugin install torlink\`,
+  # \`sudo ... torlink-install.sh\` and a saved script all carry "torlink" in their
+  # command line, and a bare \`pkill -f\` killed them mid-install (2026-12-02: the
+  # c0mpute plugin never finished, so it was never recorded as installed).
+  local ANC=" $$ " UP=$$ PID
+  while [ -n "\${UP:-}" ] && [ "\${UP:-0}" -gt 1 ] 2>/dev/null; do
+    UP=$(ps -o ppid= -p "$UP" 2>/dev/null | tr -d ' ')
+    [ -n "$UP" ] && ANC="$ANC$UP "
+  done
+  for PID in $(pgrep -f 'torli?nk' 2>/dev/null); do
+    case "$ANC" in *" $PID "*) continue ;; esac
+    kill "$PID" 2>/dev/null || sudo -n kill "$PID" 2>/dev/null || true
+  done
 }
 free_port(){
   local SIG="$1" P="$2" PIDS PID

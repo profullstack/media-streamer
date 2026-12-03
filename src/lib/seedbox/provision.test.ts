@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { spawnSync } from 'node:child_process';
 
 import {
   buildProvisionScript,
@@ -24,6 +25,32 @@ describe('seedbox provisioner', () => {
 
   describe('buildProvisionScript', () => {
     const script = buildProvisionScript('TOK123_-', DEFAULT_SERVE_PORT, DEFAULT_FILES_PORT);
+
+    /**
+     * 2026-12-02: `c0mpute plugin install torlink` never finished. stop_torlink's
+     * bare `pkill -f 'torli?nk'` matched the word "torlink" in the installer's own
+     * parent (`c0mpute plugin install torlink`), killed it mid-install, and the
+     * plugin was never recorded. It must kill stray torlink daemons, never its own
+     * process chain.
+     */
+    it('stop_torlink kills stray torlink daemons but not its own parent chain', () => {
+      const fn = /stop_torlink\(\)\{[\s\S]*?\n\}/.exec(script)?.[0];
+      expect(fn).toBeTruthy();
+      const body = [
+        '(exec -a "node /x/torlnk/dist/cli.js serve" sleep 60) &',
+        'STRAY=$!',
+        'sleep 0.3',
+        fn!,
+        'stop_torlink',
+        'sleep 0.3',
+        'if kill -0 "$STRAY" 2>/dev/null; then echo STRAY_ALIVE; kill "$STRAY"; else echo STRAY_DEAD; fi',
+        'echo PARENT_SURVIVED',
+      ].join('\n');
+      // The parent's own command line carries "torlink", like `c0mpute plugin install torlink`.
+      const r = spawnSync('bash', ['-c', 'exec -a "c0mpute plugin install torlink" bash -s'], { input: body, encoding: 'utf8', timeout: 30_000 });
+      expect(r.stdout).toContain('STRAY_DEAD');
+      expect(r.stdout).toContain('PARENT_SURVIVED');
+    });
 
     it('installs the torlink fork (with the concurrency cap) and enforces Node >= 22', () => {
       // @latest so a cached global actually upgrades.
@@ -161,7 +188,7 @@ describe('seedbox provisioner', () => {
       expect(script).toContain('\\$(date -Is)');
     });
 
-    it('tears down supervisors before pkill so Restart=always cannot resurrect a daemon', () => {
+    it('tears down supervisors before killing strays so Restart=always cannot resurrect a daemon', () => {
       const stopFn = script.match(/stop_torlink\(\)\{[\s\S]*?\n\}/)?.[0] ?? '';
       expect(stopFn).toBeTruthy();
       // Compare actual commands — comments mention both names, so matching the
@@ -170,8 +197,9 @@ describe('seedbox provisioner', () => {
         .split('\n')
         .filter((line) => !line.trim().startsWith('#'))
         .join('\n');
-      expect(commands).toContain('pkill');
-      expect(commands.indexOf('systemctl')).toBeLessThan(commands.indexOf('pkill'));
+      // The stray kill is a pgrep loop (never the installer's own process chain).
+      expect(commands).toContain("pgrep -f 'torli?nk'");
+      expect(commands.indexOf('systemctl')).toBeLessThan(commands.indexOf("pgrep -f 'torli?nk'"));
     });
 
     it('honors a custom seeding window and supports 0 = seed indefinitely', () => {
