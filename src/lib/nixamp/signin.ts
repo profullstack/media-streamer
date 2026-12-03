@@ -124,6 +124,7 @@ export async function sessionForNixampIdentity(
 export const AUTH_COOKIE_NAME = 'sb-auth-token';
 export const AUTH_COOKIE_MAX_AGE = 7 * 24 * 60 * 60;
 
+/** Plain JSON, for `cookies.set`, which percent-encodes the value itself (encoding here too doubled it). */
 export function sessionCookieValue(session: Pick<MintedSession, 'accessToken' | 'refreshToken'>): string {
-  return encodeURIComponent(JSON.stringify({ access_token: session.accessToken, refresh_token: session.refreshToken }));
+  return JSON.stringify({ access_token: session.accessToken, refresh_token: session.refreshToken });
 }

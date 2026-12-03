@@ -442,12 +442,11 @@ export async function getCurrentUser(): Promise<{ id: string; email: string } | 
          sessionData.session.refresh_token !== session.refresh_token)) {
       try {
         const cookieStore = await cookies();
-        const newCookieValue = encodeURIComponent(
-          JSON.stringify({
-            access_token: sessionData.session.access_token,
-            refresh_token: sessionData.session.refresh_token,
-          })
-        );
+        // Plain JSON: cookieStore.set percent-encodes the value itself.
+        const newCookieValue = JSON.stringify({
+          access_token: sessionData.session.access_token,
+          refresh_token: sessionData.session.refresh_token,
+        });
         cookieStore.set(AUTH_COOKIE_NAME, newCookieValue, {
           path: '/',
           httpOnly: true,

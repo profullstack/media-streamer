@@ -66,6 +66,36 @@ function cookieValue(request: Request, name: string): string | null {
 }
 
 /**
+ * The session JSON out of a raw `sb-auth-token` cookie value, or null.
+ *
+ * The value on the wire is JSON percent-encoded once (the login route) or twice: until
+ * 2026-12 the refresh in src/proxy.ts, getCurrentUser and the CoinPay/nixamp sign-in
+ * callbacks handed an already encoded value to `cookies.set`, which encodes again.
+ * Next's own cookie reader hides the second layer; code reading the raw header (here,
+ * src/lib/throttle.ts) did not, so a member was refused "Sign in required" after their
+ * first hourly refresh. Browsers still hold such cookies, so both forms are read.
+ */
+export function parseSessionCookie(raw: string | null | undefined): Record<string, unknown> | null {
+  let value = raw ?? '';
+  for (let layer = 0; layer < 3 && value; layer++) {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+    } catch {
+      // Not JSON yet: peel one layer of percent-encoding and look again.
+    }
+    try {
+      const decoded = decodeURIComponent(value);
+      if (decoded === value) return null;
+      value = decoded;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
  * Whether the request carries a valid-looking Supabase session: the cookie
  * src/proxy.ts refreshes, holding JSON with a JWT-shaped access_token and a
  * refresh_token. Shape only, no verification -- the gate runs before anything
@@ -73,19 +103,14 @@ function cookieValue(request: Request, name: string): string | null {
  * sb-auth-token does not buy a spoofing fleet a way past the toll.
  */
 export function hasSessionCookie(request: Request): boolean {
-  const raw = cookieValue(request, SESSION_COOKIE_NAME);
-  if (!raw) return false;
-  try {
-    const session = JSON.parse(decodeURIComponent(raw)) as { access_token?: unknown; refresh_token?: unknown };
-    return (
-      typeof session.access_token === 'string' &&
-      JWT_RE.test(session.access_token) &&
-      typeof session.refresh_token === 'string' &&
-      session.refresh_token.length > 0
-    );
-  } catch {
-    return false;
-  }
+  const session = parseSessionCookie(cookieValue(request, SESSION_COOKIE_NAME));
+  return (
+    session !== null &&
+    typeof session.access_token === 'string' &&
+    JWT_RE.test(session.access_token) &&
+    typeof session.refresh_token === 'string' &&
+    session.refresh_token.length > 0
+  );
 }
 
 /** Whether the request carries a valid-looking v1 API bearer token. */
