@@ -272,6 +272,40 @@ if [ -d "$PKG_ROOT" ]; then
     emit uint8 fail "could not pin uint8-util@$UINT8_PIN — the daemon will crash on each add: $(tail -n 2 /tmp/torlnk-uint8.log 2>/dev/null | tr '\\n' ' ')"
   fi
 fi
+
+# --- patch bittorrent-tracker: non-compact HTTP tracker peers arrive as bytes ---
+# bittorrent-tracker 11.2.3 (latest) + bencode 4: an HTTP(S) tracker that answers
+# with a non-compact peer list (torrent.ubuntu.com does) gives peer.ip as a
+# Uint8Array, which the client stringifies into "49,56,53,46,..." so EVERY connect
+# fails with getaddrinfo ENOTFOUND and the torrent sits at 0% with peers listed
+# (seen live on a seedbox 2026-12-02; aria2 on the same box got 189 MiB/s). The
+# helper decodes those ips. It is idempotent, checks the result parses before
+# swapping it in, and runs again after each hourly \`torlnk update\` (see UPD_LINE),
+# which reinstalls the package and would otherwise drop the fix.
+mkdir -p "$HOME/.local/bin"
+TRACKER_FIX="$HOME/.local/bin/torlnk-tracker-fix"
+printf '#!/bin/sh\\nPATH="%s:$PATH"\\n' "$(dirname "$(command -v node)")" > "$TRACKER_FIX"
+cat >> "$TRACKER_FIX" <<'TRACKERFIX'
+# torlnk-tracker-fix (BitTorrented installer): decode byte peer ips in bittorrent-tracker's HTTP client.
+f="$(npm root -g 2>/dev/null)/@profullstack/torlink/node_modules/bittorrent-tracker/lib/client/http-tracker.js"
+[ -f "$f" ] || f="$HOME/.local/lib/node_modules/@profullstack/torlink/node_modules/bittorrent-tracker/lib/client/http-tracker.js"
+[ -f "$f" ] || { echo "torlnk-tracker-fix: http-tracker.js not found, nothing to do"; exit 0; }
+grep -q peer-ip-bytes-fix "$f" && exit 0
+grep -q '^    let addrs$' "$f" || { echo "torlnk-tracker-fix: anchor not found (bittorrent-tracker changed), left alone"; exit 0; }
+awk '{ print } /^    let addrs$/ && !d { print "    // peer-ip-bytes-fix: bencode 4 decodes non-compact peer ips as bytes"; print "    for (const list of [data.peers, data.peers6]) if (Array.isArray(list)) for (const p of list) if (p && ArrayBuffer.isView(p.ip)) p.ip = Buffer.from(p.ip).toString()"; d = 1 }' "$f" > "$f.fix.js" \\
+  && node --check "$f.fix.js" && mv "$f.fix.js" "$f" \\
+  || { rm -f "$f.fix.js"; echo "torlnk-tracker-fix: patch did not apply, left alone"; exit 0; }
+echo "torlnk-tracker-fix: patched $f"
+systemctl --user try-restart torlink-serve.service torlink-watch.service >/dev/null 2>&1 || true
+TRACKERFIX
+chmod 755 "$TRACKER_FIX"
+if TRACKER_OUT=$("$TRACKER_FIX" 2>&1); then
+  case "$TRACKER_OUT" in
+    *patched*) emit trackerfix ok "decoded byte peer ips in bittorrent-tracker (HTTP trackers with non-compact peers)" ;;
+    "") emit trackerfix skip "bittorrent-tracker already patched" ;;
+    *) emit trackerfix skip "$TRACKER_OUT" ;;
+  esac
+fi
 # Neutralize a shadowing wrapper so interactive \`torlnk\` also gets the fresh build
 # (harmless if it doesn't exist).
 # Skipped when the install itself went into ~/.local: that link is npm's own and
@@ -394,8 +428,8 @@ Environment="TORLINK_API_TOKEN=$TOK"
 Environment="TORLINK_FILES_TOKEN=$TOK"
 Environment="TORLINK_MAX_DOWNLOADS=2"
 # The token comes from the environment above, NOT argv: anything on the command
-# line is world-readable in \`ps\` to every user on the box. torlink reads
-# \`U.token ?? process.env.TORLINK_API_TOKEN\`, and refuses to bind a public
+# line is world-readable in 'ps' to every user on the box. torlink reads
+# U.token ?? process.env.TORLINK_API_TOKEN, and refuses to bind a public
 # interface with no token at all — so a missing env var fails the unit loudly
 # instead of quietly exposing an unauthenticated API.
 ExecStart=$BIN serve --host 0.0.0.0 --port $SERVE_PORT --to "$DATA" ${seedFlag}
@@ -619,7 +653,8 @@ fi
 # stayed broken because the NEXT run finds the version current and no-ops.
 # Hourly is plenty for picking up releases; the watchdog below owns liveness.
 UPD_MARK="# torlink-autoupdate-media-streamer"
-UPD_LINE="17 * * * * PATH=\\"$NODE_BIN_DIR:$GLOBAL_BIN_DIR:/usr/local/bin:/usr/bin:/bin\\" $UPD_ENV\\"$BIN\\" update >> \\"$HOME/.torlnk-update.log\\" 2>&1 $UPD_MARK"
+# The tracker fix runs after the update: an update reinstalls the package and drops it.
+UPD_LINE="17 * * * * PATH=\\"$NODE_BIN_DIR:$GLOBAL_BIN_DIR:/usr/local/bin:/usr/bin:/bin\\" $UPD_ENV\\"$BIN\\" update >> \\"$HOME/.torlnk-update.log\\" 2>&1; \\"$TRACKER_FIX\\" >> \\"$HOME/.torlnk-update.log\\" 2>&1 $UPD_MARK"
 
 # --- watchdog: the thing that actually keeps the seedbox reachable ---
 # Probes the add-API and restarts torlink if it stops answering — covering the
@@ -630,7 +665,7 @@ cat > "$WD" <<WDEOF
 #!/usr/bin/env bash
 # Installed by media-streamer. Restarts torlink when its add-API stops answering.
 export PATH="$UNIT_PATH"
-# cron runs with no login session, so \`systemctl --user\` has no bus to talk to
+# cron runs with no login session, so 'systemctl --user' has no bus to talk to
 # and dies with "Failed to connect to user scope bus". That failure is silent:
 # the restart below was skipped on EVERY run and the watchdog fell straight
 # through to the unsupervised fallback, which then fought the still-enabled unit

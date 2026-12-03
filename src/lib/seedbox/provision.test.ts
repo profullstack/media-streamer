@@ -398,3 +398,37 @@ describe('provisionTorlink — a daemon we watched die is not a successful insta
     expect(result.ok).toBe(true);
   });
 });
+
+describe('seedbox provisioner — bittorrent-tracker peer ip fix (2026-12-02)', () => {
+  const script = buildProvisionScript('T', DEFAULT_SERVE_PORT, DEFAULT_FILES_PORT);
+
+  it('installs the tracker fix helper with a quoted heredoc and runs it', () => {
+    expect(script).toContain(`cat >> "$TRACKER_FIX" <<'TRACKERFIX'`);
+    expect(script).toContain('peer-ip-bytes-fix');
+    expect(script).toContain('p.ip = Buffer.from(p.ip).toString()');
+    // the shell line continuations survived the TS template literal
+    expect(script).toContain('> "$f.fix.js" \\\n  && node --check "$f.fix.js"');
+    expect(script).toMatch(/TRACKER_OUT=\$\("\$TRACKER_FIX" 2>&1\)/);
+  });
+
+  it('re-applies the fix after every hourly torlnk update', () => {
+    const upd = script.split('\n').find((l) => l.startsWith('UPD_LINE='));
+    expect(upd).toBeDefined();
+    expect(upd).toMatch(/update >> \\"\$HOME\/\.torlnk-update\.log\\" 2>&1; \\"\$TRACKER_FIX\\"/);
+  });
+
+  it('has no backtick command substitution inside unquoted heredocs (they ran ps/systemctl at install time)', () => {
+    const hits: string[] = [];
+    let tag: string | null = null;
+    for (const l of script.split('\n')) {
+      if (tag) {
+        if (l === tag) tag = null;
+        else if (l.includes('`')) hits.push(l);
+        continue;
+      }
+      const m = /<<([A-Z_]+)$/.exec(l);
+      if (m) tag = m[1];
+    }
+    expect(hits).toEqual([]);
+  });
+});
