@@ -348,9 +348,9 @@ async function refreshSession(request: NextRequest): Promise<SessionCookieUpdate
 
     recordSuccess();
     return {
-      value: encodeURIComponent(
-        JSON.stringify({ access_token: data.access_token, refresh_token: data.refresh_token })
-      ),
+      // Plain JSON: withSession's cookies.set percent-encodes it. Encoding here as well
+      // put a doubly encoded cookie in the browser (see parseSessionCookie).
+      value: JSON.stringify({ access_token: data.access_token, refresh_token: data.refresh_token }),
       maxAge: COOKIE_MAX_AGE,
     };
   } catch (error) {

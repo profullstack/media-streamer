@@ -17,20 +17,15 @@
  */
 
 import { createThrottle } from '@profullstack/throttle';
-import { gateway, hasApiBearer } from '@/lib/crawl-gateway';
+import { gateway, hasApiBearer, parseSessionCookie } from '@/lib/crawl-gateway';
 
 const SESSION_COOKIE_NAME = 'sb-auth-token';
 
 /** The session's own access token, as a bucket key -- not a boolean. */
 function sessionKey(request: Request): string | null {
   const raw = /(?:^|;\s*)sb-auth-token=([^;]+)/.exec(request.headers.get('cookie') ?? '')?.[1];
-  if (!raw) return null;
-  try {
-    const session = JSON.parse(decodeURIComponent(raw)) as { access_token?: unknown };
-    return typeof session.access_token === 'string' ? session.access_token : null;
-  } catch {
-    return null;
-  }
+  const session = parseSessionCookie(raw);
+  return typeof session?.access_token === 'string' ? session.access_token : null;
 }
 
 export const throttle = createThrottle({

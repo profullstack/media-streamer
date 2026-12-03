@@ -282,6 +282,29 @@ describe('Supabase session refresh and referral cookie', () => {
     expect(JSON.parse(decodeURIComponent(written!.value)).refresh_token).toBe('new-refresh');
   });
 
+  /*
+   * The cookie a refresh puts in the browser has to open the members gate on the next
+   * request. It did not: the value was percent-encoded before cookies.set encoded it
+   * again, and the gate reads the raw header, so a member an hour into a session was
+   * answered "Sign in required" by every API route (seedbox connect-code, 2026-12-03).
+   */
+  it('writes a refreshed cookie that the members gate accepts as sent back by a browser', async () => {
+    const first = await call('/browse', { cookies: { 'sb-auth-token': authCookie(30), 'x-profile-id': 'p1' } });
+    const wire = /sb-auth-token=([^;]+)/.exec(first.headers.get('set-cookie') ?? '')?.[1];
+    expect(wire).toBeDefined();
+    expect(JSON.parse(decodeURIComponent(wire!)).refresh_token).toBe('new-refresh');
+
+    const next = await call('/api/account/seedbox/connect-code', { cookies: { 'sb-auth-token': wire!, 'x-profile-id': 'p1' } });
+    expectPassThrough(next);
+  });
+
+  it('still accepts the doubly encoded cookie older refreshes left in browsers', async () => {
+    const res = await call('/api/account/seedbox/connect-code', {
+      cookies: { 'sb-auth-token': encodeURIComponent(authCookie(3600)), 'x-profile-id': 'p1' },
+    });
+    expectPassThrough(res);
+  });
+
   it('leaves a fresh session alone', async () => {
     const res = await call('/browse', { cookies: { 'sb-auth-token': authCookie(3600), 'x-profile-id': 'p1' } });
     expectPassThrough(res);

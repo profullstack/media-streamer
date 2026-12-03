@@ -145,6 +145,7 @@ describe('safeRedirect', () => {
 describe('sessionCookieValue', () => {
   it('is the same shape a password login sets', () => {
     const value = sessionCookieValue({ accessToken: 'a', refreshToken: 'r' });
-    expect(JSON.parse(decodeURIComponent(value))).toEqual({ access_token: 'a', refresh_token: 'r' });
+    // Plain JSON: cookies.set does the one percent-encoding a password login's header has.
+    expect(JSON.parse(value)).toEqual({ access_token: 'a', refresh_token: 'r' });
   });
 });
