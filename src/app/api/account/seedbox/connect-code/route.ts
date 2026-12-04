@@ -11,7 +11,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getCurrentUser } from '@/lib/auth';
-import { createSeedbox } from '@/lib/seedbox';
+import { createSeedbox, listSeedboxes, setDefaultSeedbox } from '@/lib/seedbox';
 import { baseUrl, parseConnectCode } from '@/lib/seedbox/local-install';
 import { withVaultErrors } from '@/lib/vault/route';
 
@@ -33,6 +33,16 @@ async function handlePOST(request: NextRequest): Promise<NextResponse> {
     http: { baseUrl: baseUrl(host, servePort), token, addPath: '/add', auth: 'bearer', magnetField: 'magnet' },
     files: { baseUrl: baseUrl(host, filesPort), auth: 'bearer', token },
   });
+  // A default that cannot reach anything (an empty placeholder row) would leave every
+  // default-only path (Torlink status, the send buttons) on it, so the box just
+  // connected looked "not connected" (2026-12-04). Hand the default to the new box.
+  if (!summary.isDefault) {
+    const current = (await listSeedboxes(user.id)).find((b) => b.isDefault);
+    if (!current || !current.configured) {
+      await setDefaultSeedbox(user.id, summary.id);
+      summary.isDefault = true;
+    }
+  }
   return NextResponse.json({ success: true, id: summary.id, summary }, { status: 201 });
 }
 
