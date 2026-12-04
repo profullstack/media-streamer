@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { CheckIcon, LoadingSpinner, TrashIcon, CreditCardIcon } from '@/components/ui/icons';
+import { VaultText } from '@/components/vault-text';
 
 interface Rental {
   id: string;
@@ -212,7 +213,7 @@ export function RentOut(): React.ReactElement {
         </div> : null}
 
       {error ? <div className="rounded-md border border-red-500/30 bg-red-500/5 px-4 py-3 text-sm text-red-500">
-          {error}
+          <VaultText text={error} />
         </div> : null}
 
       {ready?.ready ? <section className="rounded-lg border border-border bg-bg-secondary p-4">
