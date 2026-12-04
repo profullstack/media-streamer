@@ -36,7 +36,7 @@ async function handlePOST(request: NextRequest): Promise<NextResponse> {
   // A default that cannot reach anything (an empty placeholder row) would leave every
   // default-only path (Torlink status, the send buttons) on it, so the box just
   // connected looked "not connected" (2026-12-04). Hand the default to the new box.
-  if (!summary.isDefault) {
+  if (summary.id && !summary.isDefault) {
     const current = (await listSeedboxes(user.id)).find((b) => b.isDefault);
     if (!current || !current.configured) {
       await setDefaultSeedbox(user.id, summary.id);
