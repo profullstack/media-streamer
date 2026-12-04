@@ -8,6 +8,11 @@ export async function register(): Promise<void> {
     const { installProcessGuards } = await import('@/lib/process-guards');
     installProcessGuards();
 
+    // Key vault unlocks survive deploys: the old container hands them to this one
+    // over a private in-container socket (src/lib/vault/handoff.ts).
+    const { startVaultHandoffSocket } = await import('@/lib/vault/handoff');
+    startVaultHandoffSocket();
+
     // Customer webhooks: send queued deliveries every few seconds, retrying
     // failures with backoff (@profullstack/webhooks). Once per server process.
     // Bracket reads: read at runtime, never inlined at build time.

@@ -12,6 +12,7 @@ import { DMCA_CONTACT_EMAIL, RENTAL_TERMS, RENTAL_TERMS_VERSION } from '@/lib/se
 import { formatGb, formatRate, formatUsd } from '@/lib/seedbox/rental/pricing';
 import { COINPAY_ORIGIN, isCoinPayPaymentUrl } from '@/lib/seedbox/rental/checkout-url';
 import { cn } from '@/lib/utils';
+import { VaultText } from '@/components/vault-text';
 
 interface Overview {
   hosts: { id: string; label: string; region: string; priceUsdPerGb: number; available: boolean }[];
@@ -77,7 +78,7 @@ function Files({ torrentId }: { torrentId: string }): React.ReactElement {
       .then((body) => setFiles(body.files))
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   }, [torrentId]);
-  if (error) return <p className="mt-2 text-xs text-status-error">{error}</p>;
+  if (error) return <p className="mt-2 text-xs text-status-error"><VaultText text={error} /></p>;
   if (!files) return <p className="mt-2 text-xs text-text-muted">Loading files…</p>;
   return (
     <ul className="mt-2 flex flex-col gap-1">

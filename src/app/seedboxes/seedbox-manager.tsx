@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { SeedboxSection } from '@/app/settings/seedbox-section';
+import { VaultText } from '@/components/vault-text';
 
 interface SeedboxRow {
   id: string | null;
@@ -153,7 +154,7 @@ export function SeedboxManager(): React.ReactElement {
       </div>
 
       {error ? (
-        <p className="rounded-md bg-red-500/10 px-3 py-2 text-sm text-red-500">{error}</p>
+        <p className="rounded-md bg-red-500/10 px-3 py-2 text-sm text-red-500"><VaultText text={error} /></p>
       ) : null}
 
       {boxes.length === 0 ? (

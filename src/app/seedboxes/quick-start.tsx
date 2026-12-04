@@ -15,6 +15,7 @@
 import { useCallback, useState } from 'react';
 import { RentalOffers } from '@/components/seedbox/rental-offers';
 import { cn } from '@/lib/utils';
+import { VaultText } from '@/components/vault-text';
 
 interface ConnectLine {
   id: string;
@@ -247,18 +248,9 @@ export function QuickStart({ onReady, onRent }: { onReady?: () => void; onRent?:
 
 /** A locked or missing vault is the one error with a place to go and fix it. */
 function ErrorLine({ message }: { message: string }): React.ReactElement {
-  const vault = /key vault/i.test(message);
   return (
     <p className="rounded-md bg-red-500/10 px-3 py-2 text-sm text-red-500">
-      {message}
-      {vault ? (
-        <>
-          {' '}
-          <a href="/settings" className="underline">
-            Open Settings
-          </a>
-        </>
-      ) : null}
+      <VaultText text={message} />
     </p>
   );
 }
