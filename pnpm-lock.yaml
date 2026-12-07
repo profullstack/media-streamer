@@ -16,8 +16,8 @@ importers:
   .:
     dependencies:
       '@alpacahq/alpaca-trade-api':
-        specifier: ^5.0.1
-        version: 5.0.1(bufferutil@4.1.0)(utf-8-validate@6.0.6)
+        specifier: ^6.2.0
+        version: 6.2.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)
       '@mozilla/readability':
         specifier: ^0.6.0
         version: 0.6.0
@@ -71,7 +71,7 @@ importers:
         version: 0.6.2(next@16.5.0(@babel/core@7.29.17)(@playwright/test@1.65.2)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       '@profullstack/stream-providers':
         specifier: ^0.1.1
-        version: 0.1.1(puppeteer-core@25.19.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)(yauzl@2.10.0))
+        version: 0.1.1(puppeteer-core@26.0.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)(yauzl@2.10.0))
       '@profullstack/throttle':
         specifier: ^0.5.2
         version: 0.5.2
@@ -133,8 +133,8 @@ importers:
         specifier: ^1.0.1
         version: 1.0.1
       framer-motion:
-        specifier: ^14.14.0
-        version: 14.14.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: ^15.0.0
+        version: 15.0.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       imapflow:
         specifier: ^2.12.2
         version: 2.12.2
@@ -172,8 +172,8 @@ importers:
         specifier: ^1.457.10
         version: 1.457.10(@types/react@19.3.3)(react@19.3.1)
       puppeteer:
-        specifier: ^25.19.0
-        version: 25.19.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)(yauzl@2.10.0)
+        specifier: ^26.0.0
+        version: 26.0.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)(yauzl@2.10.0)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -290,8 +290,8 @@ packages:
     resolution: {integrity: sha512-U4+70Pc5ZS9osnCBCE5Jha/ciHM+Yp+CNMNC/7HvYbNRk1Ldd+f7qO65W5qfhu/TCv+/ozljlXXe9Nj8419DMA==}
     engines: {node: '>=10'}
 
-  '@alpacahq/alpaca-trade-api@5.0.1':
-    resolution: {integrity: sha512-Q9pxR3E6koJS1SyWoFFjfiXC/i+KRmJY3s+JComWg4O+NfqUAWPHkfNcbjXMJ9VERaTGDGcuRPebgAfLH8epwA==}
+  '@alpacahq/alpaca-trade-api@6.2.0':
+    resolution: {integrity: sha512-Sn14vT5KZon65Y2etvgMHKfHaB/lja4VwG3g40maNaS7S/lzKfnBpLQdjlZ0Oy6ZoelrX0oCcYF75f9URgwoGA==}
     engines: {node: '>=20'}
 
   '@babel/code-frame@7.29.17':
@@ -1269,8 +1269,8 @@ packages:
     resolution: {integrity: sha512-gdOAsrxwBw4REZJHSpFR8HnC5lmuqQJGDPV8SAqZX6CQTi4HY7ztwysGcd9dp70EDYugYcHERC5hIrFtAFi1dA==}
     engines: {node: '>=20.11'}
 
-  '@puppeteer/browsers@3.3.0':
-    resolution: {integrity: sha512-ZiOVHQ5KmsinwZJMwRc/a3xsGHbi9dRuAyf2gq4i9J5vRaI4r7SSIaJUniF1JVClG+qNoVdtBBWfL08N9Oib6g==}
+  '@puppeteer/browsers@3.3.1':
+    resolution: {integrity: sha512-uPUGYSnpCmCbCgY+eGXeneCDeLmNOjNxeyyXhxPyYRg/E6ZKQqsNDB+njfrtFqRuv3I/n/Gt1xNc+yeqatR3Xw==}
     engines: {node: '>=22.12.0'}
     hasBin: true
     peerDependencies:
@@ -3218,8 +3218,8 @@ packages:
     resolution: {integrity: sha512-buRG0fpBtRHSTCOASe6hD258tEubFoRLb4ZNA6NxMVHNw2gOcwHo9wyablzMzOA5z9xA9L1KNjk/Nt6MT9aYow==}
     engines: {node: '>= 0.6'}
 
-  framer-motion@14.14.0:
-    resolution: {integrity: sha512-fidRX0VzkZdA9OovFiBSzJtt9/jLcJpna78Z+KCqQQZIWoIpN3tOhEXAhhAw/FObUUh+o3Y18yx1F4BP0mVJ8Q==}
+  framer-motion@15.0.0:
+    resolution: {integrity: sha512-dzdbePBCNuwYnEPreWvdLFQyVlKG23LVfJYVza4WV5OwTYJohPa2DxXHbyyhkl2Pfm6obNTDAzhVHndgSLikwg==}
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
       react-dom: ^18.0.0 || ^19.0.0
@@ -3994,11 +3994,11 @@ packages:
     resolution: {integrity: sha512-q17gyzLiCw2wf/Rcl5c3EA5ynB2hOHb5+qMpbaILOQBaTiBx9bumfXC5sMk0wQrVoLtlBhW77dJTnLArlczsGg==}
     engines: {node: '>=18.0.0'}
 
-  motion-dom@14.14.0:
-    resolution: {integrity: sha512-IAxcKhYkuQA2W0Tlx1AvVgImfqEoF3/t3IovbPQJlYkefmGsmrXjn967lMII5VmFmLpQEab4+ZkHo/ijJ4Esig==}
+  motion-dom@15.0.0:
+    resolution: {integrity: sha512-b9ATxRrlwkEKOO3rKLffmY/k10OSQmvbxOdE3ghD97Ln7e8XieubByF4Iq3t8V1l+YADwlVHDbayo+xAk4DEdQ==}
 
-  motion-utils@14.7.0:
-    resolution: {integrity: sha512-woO0/Nb7ys75f94fjvQi/6leiHGvZUYkeHUPEZ3vxsV+9OpEVhkxp01x8MlRwX0zt31EqgXsKDAoBoJLC148Tw==}
+  motion-utils@15.0.0:
+    resolution: {integrity: sha512-n1UOgSR8ec3XouH9/QG9JCPYgnzzETEAYtbb1CzMHgm2n2hz+udAY30PzyecDOsSBd8Mh7ZdOq3VwyqQieAnFg==}
 
   mpegts.js@1.8.2:
     resolution: {integrity: sha512-cZYMa5muASH55wrS6JK5IGkUqnCA96c0f+WdnW91jIK9s/N6NzjmTQDJNYg9A5u/G2Q5nj2b3w1Zwzze/9guxA==}
@@ -4418,12 +4418,12 @@ packages:
     resolution: {integrity: sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==}
     engines: {node: '>=6'}
 
-  puppeteer-core@25.19.0:
-    resolution: {integrity: sha512-F4pw8kpSczJS3TCHBw7/qskDxv4cMj09oOv7BwhHGYOerxLF1Sk2t4tpWlLvy6Vx/mM6TuqkDj4j0j3PRN1FiA==}
+  puppeteer-core@26.0.0:
+    resolution: {integrity: sha512-GNnGKv4g7uXepoXMsQGt8ghgongs9MKF/lzN5RDlbpEY0IOY9G46NfHZmw1IcEUyB9ufeAZh+PZ6NdvJkHzvBQ==}
     engines: {node: '>=22.12.0'}
 
-  puppeteer@25.19.0:
-    resolution: {integrity: sha512-38yJg6bAi6TOfQr/UTKllIVfm5zMWxBzURETCF3mzSylKQr9yUMyLz7YMl2yJCgfkJfhRl+j0qeKtm++X4J68w==}
+  puppeteer@26.0.0:
+    resolution: {integrity: sha512-68uLqSYpk1DZ2sSjmlrmnPIACEbyRYSyuKOhl0pCFXcR49wZ5YzaAHBdBnUMwOGj4JBQZcuzWg0+Xz9MLy5F0w==}
     engines: {node: '>=22.12.0'}
     hasBin: true
 
@@ -5332,7 +5332,7 @@ snapshots:
 
   '@alloc/quick-lru@5.3.0': {}
 
-  '@alpacahq/alpaca-trade-api@5.0.1(bufferutil@4.1.0)(utf-8-validate@6.0.6)':
+  '@alpacahq/alpaca-trade-api@6.2.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)':
     dependencies:
       '@msgpack/msgpack': 3.1.3
       lossless-json: 4.3.4
@@ -6089,9 +6089,9 @@ snapshots:
       next: 16.5.0(@babel/core@7.29.17)(@playwright/test@1.65.2)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react: 19.3.1
 
-  '@profullstack/stream-providers@0.1.1(puppeteer-core@25.19.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)(yauzl@2.10.0))':
+  '@profullstack/stream-providers@0.1.1(puppeteer-core@26.0.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)(yauzl@2.10.0))':
     optionalDependencies:
-      puppeteer-core: 25.19.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)(yauzl@2.10.0)
+      puppeteer-core: 26.0.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)(yauzl@2.10.0)
 
   '@profullstack/throttle@0.5.2':
     dependencies:
@@ -6103,7 +6103,7 @@ snapshots:
     dependencies:
       '@profullstack/keys': 0.1.0
 
-  '@puppeteer/browsers@3.3.0(yauzl@2.10.0)':
+  '@puppeteer/browsers@3.3.1(yauzl@2.10.0)':
     dependencies:
       modern-tar: 0.8.7
       yargs: 18.2.0
@@ -8275,11 +8275,10 @@ snapshots:
 
   forwarded@0.2.0: {}
 
-  framer-motion@14.14.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  framer-motion@15.0.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
-      motion-dom: 14.14.0
-      motion-utils: 14.7.0
-      tslib: 2.9.1
+      motion-dom: 15.0.0
+      motion-utils: 15.0.0
     optionalDependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
@@ -9035,11 +9034,11 @@ snapshots:
 
   modern-tar@0.8.7: {}
 
-  motion-dom@14.14.0:
+  motion-dom@15.0.0:
     dependencies:
-      motion-utils: 14.7.0
+      motion-utils: 15.0.0
 
-  motion-utils@14.7.0: {}
+  motion-utils@15.0.0: {}
 
   mpegts.js@1.8.2:
     dependencies:
@@ -9453,9 +9452,9 @@ snapshots:
 
   punycode@2.3.1: {}
 
-  puppeteer-core@25.19.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)(yauzl@2.10.0):
+  puppeteer-core@26.0.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)(yauzl@2.10.0):
     dependencies:
-      '@puppeteer/browsers': 3.3.0(yauzl@2.10.0)
+      '@puppeteer/browsers': 3.3.1(yauzl@2.10.0)
       chromium-bidi: 157.0.8090-0(devtools-protocol@0.0.1724436)
       devtools-protocol: 0.0.1724436
       typed-query-selector: 2.12.4
@@ -9467,13 +9466,13 @@ snapshots:
       - utf-8-validate
       - yauzl
 
-  puppeteer@25.19.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)(yauzl@2.10.0):
+  puppeteer@26.0.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)(yauzl@2.10.0):
     dependencies:
-      '@puppeteer/browsers': 3.3.0(yauzl@2.10.0)
+      '@puppeteer/browsers': 3.3.1(yauzl@2.10.0)
       chromium-bidi: 157.0.8090-0(devtools-protocol@0.0.1724436)
       devtools-protocol: 0.0.1724436
       lilconfig: 3.1.5
-      puppeteer-core: 25.19.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)(yauzl@2.10.0)
+      puppeteer-core: 26.0.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)(yauzl@2.10.0)
       typed-query-selector: 2.12.4
     transitivePeerDependencies:
       - bufferutil
