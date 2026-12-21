@@ -93,7 +93,7 @@
     "react-dom": "^19.3.1",
     "react-pdf": "^11.1.0",
     "resend": "^6.49.0",
-    "sax": "^1.6.1",
+    "sax": "^2.0.0",
     "tailwind-merge": "^3.7.3",
     "undici": "^8.14.1",
     "webtorrent": "^3.0.21"
