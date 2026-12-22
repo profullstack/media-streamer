@@ -187,8 +187,8 @@ importers:
         specifier: ^6.49.0
         version: 6.49.0
       sax:
-        specifier: ^1.6.1
-        version: 1.6.1
+        specifier: ^2.0.0
+        version: 2.0.0
       tailwind-merge:
         specifier: ^3.7.3
         version: 3.7.3
@@ -238,9 +238,6 @@ importers:
       '@types/react-dom':
         specifier: ^19.3.0
         version: 19.3.0(@types/react@19.3.4)
-      '@types/sax':
-        specifier: ^1.2.7
-        version: 1.2.7
       '@types/webtorrent':
         specifier: ^3.0.0
         version: 3.0.0
@@ -2016,9 +2013,6 @@ packages:
 
   '@types/react@19.3.4':
     resolution: {integrity: sha512-T+yZThgNTZ3fbdj82vUZZMO8JtHd6YiHXHhd65LkIyi8wrWmc3rMXgQsFM0M7AqNqkr+A0Yvvg9+Do6MlK5GbA==}
-
-  '@types/sax@1.2.7':
-    resolution: {integrity: sha512-rO73L89PJxeYM3s3pPPjiPgVVcymqU490g0YO5n5By0k2Erzj6tay/4lr1CHAAU4JyOWd1rpQ8bCf6cZfHU96A==}
 
   '@types/simple-peer@9.11.9':
     resolution: {integrity: sha512-6Gdl7TSS5oh9nuwKD4Pl8cSmaxWycYeZz9HLnJBNvIwWjZuGVsmHe9RwW3+9RxfhC1aIR9Z83DvaJoMw6rhkbg==}
@@ -4636,9 +4630,9 @@ packages:
   safer-buffer@2.1.2:
     resolution: {integrity: sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==}
 
-  sax@1.6.1:
-    resolution: {integrity: sha512-42tBVwLWnaQvW5zc4HbZrTuWccECCZfBi92FDuwtqxasH+JbPB3/FOKb1m222K42R4WxuxzzMsTswfzgtSu64Q==}
-    engines: {node: '>=11.0.0'}
+  sax@2.0.0:
+    resolution: {integrity: sha512-/uNnF3CshqWeVUk22AKAqN8GSYZL0zUX8dO1IB3GaR+cBHQjCMf41GoQWXX0HIKvUK4AxLhcsY6EYxOVxSzIfg==}
+    engines: {node: '>=22'}
 
   saxes@6.0.0:
     resolution: {integrity: sha512-xAg7SOnEhrm5zI3puOOKyy1OMcMlIJZYNJY7xLBwSze0UjhPLnWfj2GF2EpT0jmzaJKIWKHLsaSSajf35bcYnA==}
@@ -6829,10 +6823,6 @@ snapshots:
   '@types/react@19.3.4':
     dependencies:
       csstype: 3.2.4
-
-  '@types/sax@1.2.7':
-    dependencies:
-      '@types/node': 26.6.12
 
   '@types/simple-peer@9.11.9':
     dependencies:
@@ -9762,7 +9752,7 @@ snapshots:
 
   safer-buffer@2.1.2: {}
 
-  sax@1.6.1: {}
+  sax@2.0.0: {}
 
   saxes@6.0.0:
     dependencies:
@@ -10547,7 +10537,7 @@ snapshots:
 
   xml2js@0.6.2:
     dependencies:
-      sax: 1.6.1
+      sax: 2.0.0
       xmlbuilder: 11.0.1
 
   xmlbuilder@11.0.1: {}

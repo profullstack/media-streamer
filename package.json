@@ -93,7 +93,7 @@
     "react-dom": "^19.3.1",
     "react-pdf": "^11.1.0",
     "resend": "^6.49.0",
-    "sax": "^1.6.1",
+    "sax": "^2.0.0",
     "tailwind-merge": "^3.7.3",
     "undici": "^8.14.1",
     "webtorrent": "^3.0.21"
@@ -112,7 +112,6 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@types/sax": "^1.2.7",
     "@types/webtorrent": "^3.0.0",
     "@vitejs/plugin-react": "^6.1.2",
     "@vitest/coverage-v8": "^5.1.2",

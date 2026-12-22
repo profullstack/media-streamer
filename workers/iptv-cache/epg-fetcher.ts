@@ -8,7 +8,7 @@
 import { createGunzip } from 'zlib';
 import { Readable } from 'stream';
 import { Agent, fetch as undiciFetch, type Response as UndiciResponse } from 'undici';
-import sax from 'sax';
+import { parser as createSaxParser } from 'sax';
 import { FETCH_CONFIG, EPG_CONFIG, LOG_PREFIX } from './config';
 import type { EpgFetchResult, EpgProgram, EpgChannel } from './types';
 
@@ -146,7 +146,8 @@ function parseXmltvStream(
     const minTime = now - EPG_CONFIG.maxPastHours * 3600;
     const maxTime = now + EPG_CONFIG.maxFutureHours * 3600;
 
-    const parser = sax.createStream(false, {
+    // sax 2 has no Node stream wrapper: feed the parser chunk by chunk.
+    const parser = createSaxParser(false, {
       lowercase: true,
       trim: true,
     });
@@ -158,7 +159,7 @@ function parseXmltvStream(
     let textBuffer = '';
     let programCount = 0;
 
-    parser.on('opentag', (node) => {
+    parser.onopentag = (node) => {
       lastActivityTime = Date.now();
       currentElement = node.name;
       textBuffer = '';
@@ -186,13 +187,13 @@ function parseXmltvStream(
           currentProgram.icon = node.attributes.src as string;
         }
       }
-    });
+    };
 
-    parser.on('text', (text) => {
+    parser.ontext = (text) => {
       textBuffer += text;
-    });
+    };
 
-    parser.on('closetag', (name) => {
+    parser.onclosetag = (name) => {
       const text = textBuffer.trim();
 
       if (name === 'channel' && currentChannel?.id) {
@@ -226,19 +227,49 @@ function parseXmltvStream(
 
       currentElement = '';
       textBuffer = '';
-    });
+    };
 
-    parser.on('error', (err) => {
+    parser.onerror = (err) => {
       console.error(`${LOG_PREFIX} XML parsing error:`, err.message);
       // Continue parsing, don't reject on minor XML errors
       parser.resume();
-    });
+    };
 
-    parser.on('end', () => {
+    const finish = (): void => {
       if (!isResolved) {
         isResolved = true;
         clearTimeout(timeoutId);
         resolve({ channels, programs });
+      }
+    };
+
+    parser.onend = finish;
+
+    // write()/close() throw only when the parser cannot go on (a hard limit).
+    // Keep what was parsed so far, as the timeout does.
+    const giveUp = (err: unknown): void => {
+      if (isResolved) return;
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`${LOG_PREFIX} XML parsing stopped, returning partial results (${programs.length} programs):`, message);
+      stream.destroy();
+      finish();
+    };
+
+    stream.on('data', (chunk: Buffer | string) => {
+      if (isResolved) return;
+      try {
+        parser.write(chunk);
+      } catch (err) {
+        giveUp(err);
+      }
+    });
+
+    stream.on('end', () => {
+      if (isResolved) return;
+      try {
+        parser.close();
+      } catch (err) {
+        giveUp(err);
       }
     });
 
@@ -249,8 +280,6 @@ function parseXmltvStream(
         reject(err);
       }
     });
-
-    stream.pipe(parser);
   });
 }
 
