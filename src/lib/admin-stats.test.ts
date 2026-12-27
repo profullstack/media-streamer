@@ -51,7 +51,7 @@ describe('getAdminPlatformStats', () => {
         generated_at: '2026-09-22T00:00:00Z',
         users: { total: 10 },
         signups_daily: [],
-        subscriptions: {},
+        subscriptions: { paying_users: 6, comped_active: 22, premium_active: 26, family_active: 1 },
         revenue: {
           subscriptions: { paid_count: '6', paid_usd: '39.94', paid_usd_30d: '0', paid_count_30d: 0, pending_count: '37' },
           iptv: { paid_count: 0, paid_usd: '0' },
@@ -63,6 +63,9 @@ describe('getAdminPlatformStats', () => {
     const stats = await getAdminPlatformStats(client);
 
     expect(client.rpc).toHaveBeenCalledWith('admin_platform_stats');
+    // Paying must be the confirmed-payment count, not the comped-inclusive entitlement.
+    expect(stats.subscriptions.paying_users).toBe(6);
+    expect(stats.subscriptions.comped_active).toBe(22);
     expect(stats.revenue.subscriptions).toEqual({
       paid_count: 6,
       paid_usd: 39.94,

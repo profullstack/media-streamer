@@ -69,7 +69,10 @@ export function SignupsChart({ points }: { points: AdminPlatformStats['signups_d
 
 export function StatsOverview({ stats }: { stats: AdminPlatformStats }) {
   const { users, subscriptions, revenue, content } = stats;
-  const paidActive = subscriptions.premium_active + subscriptions.family_active;
+  // "Paying" = humans who actually sent a confirmed payment. NOT premium_active +
+  // family_active: that row is also set by invite/credit grants (grant_premium_days),
+  // so it counts comped members as paying. comped_active is surfaced separately.
+  const entitledActive = subscriptions.premium_active + subscriptions.family_active;
 
   return (
     <div className="space-y-8">
@@ -83,7 +86,8 @@ export function StatsOverview({ stats }: { stats: AdminPlatformStats }) {
       <SignupsChart points={stats.signups_daily} />
 
       <Section title="Subscriptions">
-        <StatCard label="Paying" value={count(paidActive)} hint={`${count(subscriptions.premium_active)} premium, ${count(subscriptions.family_active)} family`} />
+        <StatCard label="Paying" value={count(subscriptions.paying_users)} hint="confirmed payment" />
+        <StatCard label="Comped premium" value={count(subscriptions.comped_active)} hint={`invite/credit · ${count(entitledActive)} premium active total`} />
         <StatCard label="Trials" value={count(subscriptions.trial_active)} hint={`${count(subscriptions.trial_expired)} expired`} />
         <StatCard label="Expiring in 7 days" value={count(subscriptions.expiring_7d)} hint={`${count(subscriptions.paid_lapsed)} lapsed`} />
         <StatCard label="Cancelled" value={count(subscriptions.cancelled)} />
