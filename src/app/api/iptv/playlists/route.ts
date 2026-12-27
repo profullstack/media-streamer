@@ -9,7 +9,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@/lib/supabase';
-import type { IptvPlaylistInsert } from '@/lib/supabase/types';
+import { insertPlaylist } from '@/lib/iptv/playlists-repo';
 import { Agent } from 'undici';
 import { getFamilyPlanRepository } from '@/lib/family';
 
@@ -453,22 +453,9 @@ export async function POST(request: NextRequest): Promise<Response> {
     );
   }
 
-  // Insert into database
-  const supabase = createServerClient();
-  
-  const insertData: IptvPlaylistInsert = {
-    user_id: userId,
-    name,
-    m3u_url: m3uUrl,
-    epg_url: epgUrl ?? null,
-    is_active: true,
-  };
-
-  const { data, error } = await supabase
-    .from('iptv_playlists')
-    .insert(insertData)
-    .select()
-    .single();
+  // Insert into database via the shared playlist-create path (also used by the
+  // hdtilt library sync, so channels populate and stream the same way).
+  const { data, error } = await insertPlaylist({ userId, name, m3uUrl, epgUrl });
 
   if (error) {
     console.error('[IPTV Playlists] Error creating playlist:', error);

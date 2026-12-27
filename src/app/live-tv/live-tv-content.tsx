@@ -18,7 +18,7 @@ import { MainLayout } from '@/components/layout';
 import { IptvOfferCard } from '@/components/live-tv/iptv-offer-card';
 import { cn } from '@/lib/utils';
 import { TvIcon, PlusIcon, SearchIcon, PlayIcon, LoadingSpinner, EditIcon, TrashIcon, HeartFilledIcon } from '@/components/ui/icons';
-import { AddPlaylistModal, EditPlaylistModal, HlsPlayerModal, type PlaylistData } from '@/components/live-tv';
+import { AddPlaylistModal, EditPlaylistModal, HlsPlayerModal, HdtiltConnect, type PlaylistData } from '@/components/live-tv';
 import { useAuth } from '@/hooks/use-auth';
 import { useIptvChannelFavorites } from '@/hooks/use-favorites';
 import type { Channel } from '@/lib/iptv';
@@ -560,6 +560,8 @@ export function LiveTvContent(): React.ReactElement {
             </p>
           </div>
           <div className="flex items-center gap-2">
+            {/* Connect hdtilt: pull the user's hdtilt.com library into their playlists */}
+            {isLoggedIn ? <HdtiltConnect /> : null}
             {/* Favorites Toggle */}
             {isLoggedIn ? <button
                 onClick={() => setShowFavorites(!showFavorites)}
