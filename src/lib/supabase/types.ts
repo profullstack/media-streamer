@@ -2052,6 +2052,7 @@ export type Database = {
           is_active: boolean;
           created_at: string;
           updated_at: string;
+          hdtilt_id?: string | null;
         };
         Insert: {
           id?: string;
@@ -2063,6 +2064,7 @@ export type Database = {
           created_at?: string;
           updated_at?: string;
           is_default?: boolean | null;
+          hdtilt_id?: string | null;
         };
         Update: {
           id?: string;
@@ -2074,6 +2076,40 @@ export type Database = {
           created_at?: string;
           updated_at?: string;
           is_default?: boolean | null;
+          hdtilt_id?: string | null;
+        };
+        Relationships: [];
+      };
+      hdtilt_accounts: {
+        Row: {
+          id: string;
+          user_id: string;
+          access_token: string;
+          refresh_token: string | null;
+          expires_at: number | null;
+          connected_at: string;
+          last_synced_at: string | null;
+          library_version: string | null;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          access_token: string;
+          refresh_token?: string | null;
+          expires_at?: number | null;
+          connected_at?: string;
+          last_synced_at?: string | null;
+          library_version?: string | null;
+        };
+        Update: {
+          id?: string;
+          user_id?: string;
+          access_token?: string;
+          refresh_token?: string | null;
+          expires_at?: number | null;
+          connected_at?: string;
+          last_synced_at?: string | null;
+          library_version?: string | null;
         };
         Relationships: [];
       };
