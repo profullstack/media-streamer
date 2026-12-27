@@ -31,6 +31,10 @@ export type AdminSubscriptionCounts = {
   paid_lapsed: number;
   cancelled: number;
   expiring_7d: number;
+  /** Distinct users with a confirmed payment (subscription or iptv) — actually paid us. */
+  paying_users: number;
+  /** Active premium/family members with no confirmed subscription payment (invite/credit comped). */
+  comped_active: number;
 };
 
 export type AdminPaymentTotals = {
