@@ -607,6 +607,15 @@ export async function proxy(request: NextRequest): Promise<Response> {
   // Members only (src/lib/admin-gate.ts): an account needs an invite, so any signed-in
   // member gets the site. Signed-out visitors are sent to the invite-only screen, where
   // they can sign up with an invite or sign in.
+  //
+  // Honor the open-signups toggle (src/lib/open-signups.ts, an /admin switch): when it is
+  // on, the invite requirement is lifted, so a PAGE no longer goes to /invite-only. The
+  // signed-out visitor falls through to legal mode (0b: `/` -> /features) and the members
+  // gate below, where the public surface (/features, /pricing, /signup, /blog, ...) is open
+  // and anyone can create a free account. An API call still gets the members 401 either way
+  // (reworded to point at /signup when open), since it has nothing to fall through to.
+  // Flipping the toggle off restores the invite wall. Members always pass; /invite-only
+  // still serves the closed case and direct visits.
   if (
     SITE_OFFLINE &&
     !stillServed(request.nextUrl.pathname) &&
@@ -614,10 +623,12 @@ export async function proxy(request: NextRequest): Promise<Response> {
     !openWhileInviteOnly(request.nextUrl.pathname) &&
     !(await whoIs()).member
   ) {
-    // Open signups only change the API's wording; a page goes to /invite-only either way,
-    // and that page reads the setting itself.
     const path = request.nextUrl.pathname;
-    return asNext(offlineResponse(path, request.url, path.startsWith('/api/') && (await signupsOpen())));
+    const isApi = path.startsWith('/api/');
+    const open = await signupsOpen();
+    if (isApi || !open) {
+      return asNext(offlineResponse(path, request.url, isApi && open));
+    }
   }
 
   // --- 0b. Legal mode: only reviewed features are served (see src/lib/legal-mode.ts) ---
