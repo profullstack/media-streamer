@@ -461,3 +461,48 @@ describe('seedbox provisioner — bittorrent-tracker peer ip fix (2026-12-02)', 
     expect(hits).toEqual([]);
   });
 });
+
+describe('watchdog — systemd keeps the port, never a bare daemon', () => {
+  const script = buildProvisionScript('TOK123_-', DEFAULT_SERVE_PORT, DEFAULT_FILES_PORT);
+  const wd = script.match(/cat > "\$WD" <<WDEOF[\s\S]*?\nWDEOF/)?.[0] ?? '';
+  const wdCommands = wd
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('#'))
+    .join('\n');
+
+  it('hands the port back to systemd when a bare daemon is squatting on it', () => {
+    // seed.vienna, 2026-12-28: a fallback daemon answered /health for eight days
+    // while the unit crash-looped 104,561 times on EADDRINUSE. The squatter
+    // check has to run BEFORE the health short-circuit, or it never runs at all.
+    const check = wdCommands.indexOf('squatter "$SERVE_PORT" torlink-serve.service');
+    const healthExit = wdCommands.indexOf('/health" >/dev/null 2>&1 && exit 0');
+    expect(check).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(healthExit);
+    expect(wdCommands).toContain('squatter "$FILES_PORT" torlink-files.service');
+    // It compares the port holder with the unit's own MainPID and only ever
+    // stops a torlnk, evaluated when the watchdog runs.
+    expect(wd).toContain('systemctl --user show -p MainPID --value "\\$2"');
+    expect(wd).toContain("grep -q 'torlnk' || return 0");
+    expect(wd).toContain('kill "\\$holder"');
+  });
+
+  it('never starts a bare daemon on a box systemd manages', () => {
+    const guard = wdCommands.indexOf('[ "\\$SUPERVISED" = 1 ] && exit 0');
+    expect(guard).toBeGreaterThan(-1);
+    expect(guard).toBeLessThan(wdCommands.indexOf('--daemon'));
+  });
+
+  it('writes a watchdog that bash can parse and that carries no backticks', () => {
+    // Backticks in this unquoted heredoc run as commands at install time; that
+    // once pasted a full unit listing into the watchdog on a live box.
+    expect(wd).not.toContain('`');
+    const body = wd.replace(/^cat > "\$WD" <<WDEOF\n/, '').replace(/\nWDEOF$/, '');
+    // What the installing shell writes to disk: \$ becomes $, plain $VARS expand.
+    const written = body
+      .replace(/\$(SERVE_PORT|FILES_PORT|HOME|TOK|BIN|DATA|UNIT_PATH)\b/g, 'x')
+      .replace(/\\\$/g, '$');
+    const r = spawnSync('bash', ['-n'], { input: written, encoding: 'utf8' });
+    expect(r.stderr).toBe('');
+    expect(r.status).toBe(0);
+  });
+});

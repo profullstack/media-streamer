@@ -20,6 +20,7 @@ import { isValidMagnet } from '@/lib/seedbox';
 import { safePathSegments } from '@/lib/seedbox/files';
 import { parseMagnet } from '@/lib/seedbox/shares/magnet';
 import { connectHost, processEnv, toPublicHost, type EnvReader, type PublicRentalHost, type RentalHost } from './hosts';
+import { createHealthProbe, type HealthProbe } from './health';
 import { GB_PACKS, canAddTorrent, isGbPack, packPriceUsd, remainingGb } from './pricing';
 import { supabaseRentalRepo, type RentalRepo, type RentalTorrent } from './repository';
 import { RENTAL_TERMS_VERSION } from './terms';
@@ -52,6 +53,8 @@ export interface RentalDeps {
   env: EnvReader;
   fetchImpl: typeof fetch;
   createPayment: CreatePayment;
+  /** Liveness of a host's add-API (./health.ts). Defaults to a cached /health probe. */
+  isUp?: HealthProbe;
 }
 
 export interface RentalOverview {
@@ -86,11 +89,29 @@ function appBaseUrl(): string {
 export function createRentalService(deps: RentalDeps) {
   const { repo, env } = deps;
 
+  const isUp: HealthProbe = deps.isUp ?? createHealthProbe(deps.fetchImpl);
+
+  /** Configured AND answering. A host that is down is not capacity. */
+  async function hostUp(host: RentalHost): Promise<boolean> {
+    const conn = connectHost(host, env);
+    return conn ? isUp(conn.http.baseUrl) : false;
+  }
+
+  /** Hosts that are configured and answering, in listing order. */
+  async function liveHosts(hosts: RentalHost[]): Promise<RentalHost[]> {
+    const up = await Promise.all(hosts.map((h) => hostUp(h)));
+    return hosts.filter((_, i) => up[i]);
+  }
+
   async function pickHost(hostId?: string | null): Promise<RentalHost | null> {
-    const hosts = await repo.listHosts();
-    const usable = hosts.filter((h) => connectHost(h, env));
+    const usable = await liveHosts(await repo.listHosts());
     if (hostId) return usable.find((h) => h.id === hostId) ?? null;
     return usable[0] ?? null;
+  }
+
+  async function toPublic(hosts: RentalHost[]): Promise<PublicRentalHost[]> {
+    const up = await Promise.all(hosts.map((h) => hostUp(h)));
+    return hosts.map((h, i) => ({ ...toPublicHost(h, env), available: up[i] === true }));
   }
 
   function client(host: RentalHost): TorlinkClient | null {
@@ -110,8 +131,8 @@ export function createRentalService(deps: RentalDeps) {
       repo.getBalance(userId),
       repo.getTermsAcceptedAt(userId, RENTAL_TERMS_VERSION),
     ]);
-    const publicHosts = hosts.map((h) => toPublicHost(h, env));
-    const first = hosts.find((h) => connectHost(h, env)) ?? hosts[0] ?? null;
+    const publicHosts = await toPublic(hosts);
+    const first = (await liveHosts(hosts))[0] ?? hosts.find((h) => connectHost(h, env)) ?? hosts[0] ?? null;
     const rate = first?.priceUsdPerGb ?? null;
     return {
       hosts: publicHosts,
@@ -397,7 +418,7 @@ export function createRentalService(deps: RentalDeps) {
   }
 
   async function publicHosts(): Promise<PublicRentalHost[]> {
-    return (await repo.listHosts()).map((h) => toPublicHost(h, env));
+    return toPublic(await repo.listHosts());
   }
 
   return {

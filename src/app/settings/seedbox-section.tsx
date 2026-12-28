@@ -14,6 +14,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { CheckIcon, KeyIcon, LoadingSpinner, TrashIcon } from '@/components/ui/icons';
+import { VaultText } from '@/components/vault-text';
+
+/** Longer than the test route's own probe timeout (6s), so the server answers first. */
+const TEST_CLIENT_TIMEOUT_MS = 15000;
 
 interface SeedboxProbe {
   url: string;
@@ -88,6 +92,7 @@ export function SeedboxSection({
   const [seedHours, setSeedHours] = useState('2');
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<SeedboxProbeResult | null>(null);
+  const [testError, setTestError] = useState<string | null>(null);
 
   // HTTP
   const [httpBaseUrl, setHttpBaseUrl] = useState('');
@@ -255,19 +260,34 @@ export function SeedboxSection({
   const testConnection = useCallback(async (): Promise<void> => {
     setTesting(true);
     setTestResult(null);
+    setTestError(null);
     setStatus(null);
+    // The route answers within its own probe timeout; this is only the backstop
+    // that keeps "Testing…" from spinning forever when the request itself hangs.
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), TEST_CLIENT_TIMEOUT_MS);
     try {
-      const res = await fetch(withId('/api/account/seedbox/test'));
+      const res = await fetch(withId('/api/account/seedbox/test'), { cache: 'no-store', signal: controller.signal });
       const data = (await res.json().catch(() => ({}))) as SeedboxProbeResult & { error?: string };
-      // A locked key vault (423) or any other refusal is a message, not an empty probe.
+      // A locked key vault (423) or any other refusal is a message, not an empty
+      // probe. It is shown beside the button: the form's own status line sits far
+      // below it, off screen, so the button looked like it did nothing (2026-12-28).
       if (!res.ok) {
-        setStatus({ ok: false, message: data.error ?? `Test failed (HTTP ${res.status})` });
+        setTestError(data.error ?? `Test failed (HTTP ${res.status})`);
         return;
       }
       setTestResult(data);
     } catch (err) {
-      setStatus({ ok: false, message: err instanceof Error ? err.message : 'Test failed' });
+      const aborted = err instanceof Error && (err.name === 'AbortError' || /abort/i.test(err.message));
+      setTestError(
+        aborted
+          ? 'The test took too long to answer. Try again in a moment.'
+          : err instanceof Error
+            ? err.message
+            : 'Test failed'
+      );
     } finally {
+      clearTimeout(timeout);
       setTesting(false);
     }
   }, [withId]);
@@ -360,6 +380,11 @@ export function SeedboxSection({
                 <span className="text-text-tertiary">No HTTP endpoints configured yet — run the installer below.</span>
               ) : null}
             </div>
+          ) : null}
+          {testError ? (
+            <p role="alert" className="text-xs text-red-500">
+              <VaultText text={testError} />
+            </p>
           ) : null}
         </div>
       </div>
@@ -535,7 +560,9 @@ export function SeedboxSection({
       </fieldset>
 
       {status ? (
-        <div className={cn('text-sm', status.ok ? 'text-green-500' : 'text-red-500')}>{status.message}</div>
+        <div className={cn('text-sm', status.ok ? 'text-green-500' : 'text-red-500')}>
+          <VaultText text={status.message} />
+        </div>
       ) : null}
 
       <div className="flex items-center gap-3">

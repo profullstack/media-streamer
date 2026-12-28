@@ -46,6 +46,12 @@ interface TorlinkStatus {
 
 const NO_STORE = { 'Cache-Control': 'no-store' } as const;
 
+// Both upstream calls run at once, so the route answers within the larger of the
+// two. Keep that under the page's own abort (STATUS_CLIENT_TIMEOUT_MS in
+// torlink-status.tsx): the server must always get its answer out first.
+const STATUS_TIMEOUT_MS = 6000;
+const FILES_TIMEOUT_MS = 5000;
+
 async function handleGET(request: NextRequest): Promise<NextResponse> {
   const user = await getCurrentUser();
   if (!user) {
@@ -60,7 +66,12 @@ async function handleGET(request: NextRequest): Promise<NextResponse> {
 
   const url = `${config.http.baseUrl.replace(/\/+$/, '')}/status`;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  const timer = setTimeout(() => controller.abort(), STATUS_TIMEOUT_MS);
+  // Started alongside /status, not after it. Run in series the two waits added
+  // up to 14s (8s + 6s) against a page that gives up at 9s, so one slow leg
+  // turned an answer the server did have into "Status request timed out" in the
+  // browser (2026-12-28). Never rejects: null means "could not tell".
+  const onDiskPromise = listOnDiskNames(config.files, fetch, FILES_TIMEOUT_MS);
   try {
     const res = await fetch(url, {
       headers: buildAuthHeaders(config.http),
@@ -68,14 +79,24 @@ async function handleGET(request: NextRequest): Promise<NextResponse> {
       cache: 'no-store',
     });
     if (!res.ok) {
+      // 401/403 is the daemon refusing our token, which is a different repair
+      // (re-sync the token) from a daemon that is down.
+      const rejected = res.status === 401 || res.status === 403;
       return NextResponse.json(
-        { configured: true, reachable: true, error: `torlink /status returned ${res.status}` },
+        {
+          configured: true,
+          reachable: true,
+          ...(rejected ? { code: 'token_rejected' } : {}),
+          error: rejected
+            ? `the seedbox rejected the saved token (${res.status})`
+            : `torlink /status returned ${res.status}`,
+        },
         { status: 200, headers: NO_STORE }
       );
     }
     const data = (await res.json()) as TorlinkStatus;
     // Ground-truth: what's actually on disk right now (null ⇒ can't tell).
-    const onDisk = await listOnDiskNames(config.files);
+    const onDisk = await onDiskPromise;
     const downloads = (data.downloads ?? [])
       .map((d) => ({
         id: (d.id ?? '').toLowerCase(),

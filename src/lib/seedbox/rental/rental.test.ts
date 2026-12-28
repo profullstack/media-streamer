@@ -204,6 +204,8 @@ describe('rental service', () => {
   let tl: FakeTorlink;
   let svc: RentalService;
   let payments: number;
+  /** Add-API base URLs that are not answering /health. */
+  let down: Set<string>;
 
   async function fund(userId: string, gb: 125 | 500 | 2000) {
     await svc.acceptTerms(userId, RENTAL_TERMS_VERSION);
@@ -216,15 +218,30 @@ describe('rental service', () => {
     repo.hosts = [host()];
     tl = new FakeTorlink();
     payments = 0;
+    down = new Set();
     svc = createRentalService({
       repo,
       env: (n) => ENV[n],
       fetchImpl: tl.fetch as typeof fetch,
+      isUp: async (baseUrl) => !down.has(baseUrl),
       createPayment: async () => {
         payments += 1;
         return { payment: { id: `pay-${payments}` }, paymentUrl: `https://coinpayportal.com/pay/pay-${payments}` };
       },
     });
+  });
+
+  it('does not list or pick a host that is not answering', async () => {
+    // Configured (env set, active) but its daemon is down: not capacity.
+    down.add('http://host.test:9161');
+    expect((await svc.publicHosts())[0]?.available).toBe(false);
+    expect((await svc.overview('u1')).hosts[0]?.available).toBe(false);
+    await svc.acceptTerms('u1', RENTAL_TERMS_VERSION);
+    await expect(svc.checkout('u1', { gb: 125 })).rejects.toMatchObject({ status: 503 });
+    // Back up: open again, with no restart or cache to clear on our side.
+    down.clear();
+    expect((await svc.publicHosts())[0]?.available).toBe(true);
+    await expect(svc.checkout('u1', { gb: 125 })).resolves.toMatchObject({ amountUsd: 1 });
   });
 
   it('requires the current terms before buying', async () => {
