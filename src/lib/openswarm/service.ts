@@ -42,9 +42,10 @@ import {
   toMicros,
   usd,
   verifiedBy,
+  type Signature,
   type SignedRecord,
 } from './records';
-import { BASES, type Attestation, type Basis, type Lease, type MarketRow, type Offer, type Party, type Subject, type Visibility } from './types';
+import { BASES, type Attestation, type Basis, type Lease, type LeaseStatus, type MarketRow, type Offer, type Party, type Subject, type Visibility } from './types';
 
 export class HubError extends Error {
   constructor(
@@ -159,6 +160,19 @@ export async function registerParty(input: {
     .single();
   if (error) throw new HubError(`could not register the key: ${error.message}`, 500);
   return toParty(data);
+}
+
+/**
+ * The site account a key was minted for, or null for a stranger's key.
+ *
+ * Registering a party is not signed, so anyone who can reach the route can
+ * rewrite any key's kind, label and payout address. For a stranger's key that
+ * is the stranger's problem to notice; for a key this site holds on a member's
+ * behalf it would be ours, so the routes ask this before they change one.
+ */
+export async function partyAccountId(key: string): Promise<string | null> {
+  const { data } = await db().from('openswarm_parties').select('account_id').eq('key', key).maybeSingle();
+  return (data?.account_id as string | null | undefined) ?? null;
 }
 
 /** A party row, created as a plain human if this key has never been seen. */
@@ -316,17 +330,60 @@ export async function getAttestation(id: string): Promise<Attestation | null> {
   return data ? toAttestation(data) : null;
 }
 
-/** Move any public claim whose window has run out to honoured. */
+/**
+ * Move any public claim whose window has run out to honoured.
+ *
+ * One claim at a time. This used to be a single UPDATE over every due row, and
+ * the table allows one honoured claim per infohash (the partial unique index in
+ * the migration): the day two claims on the same infohash fell due together,
+ * the whole statement would have failed on the second, returned 0, and honoured
+ * nothing for anybody from then on. A claim that cannot be honoured because the
+ * infohash is already held now stays `claimed` and is said so in the log, and
+ * every other claim still moves.
+ */
 export async function honourDueClaims(now = new Date()): Promise<number> {
-  const { data, error } = await db()
+  const { data: due, error } = await db()
     .from('openswarm_attestations')
-    .update({ status: 'honoured', honoured_at: now.toISOString() })
+    .select('id, requester_key')
     .eq('status', 'claimed')
     .lt('claim_window_ends_at', now.toISOString())
-    .select('requester_key');
+    .order('created_at', { ascending: true })
+    .limit(500);
   if (error) return 0;
-  for (const row of data ?? []) await bumpParty(String(row.requester_key), { honoured: 1 });
-  return (data ?? []).length;
+  let honoured = 0;
+  for (const claim of due ?? []) {
+    const { data: moved, error: failed } = await db()
+      .from('openswarm_attestations')
+      .update({ status: 'honoured', honoured_at: now.toISOString() })
+      .eq('id', String(claim.id))
+      // Only a claim: a notice may have voided it since it was read.
+      .eq('status', 'claimed')
+      .select('id')
+      .maybeSingle();
+    if (failed) {
+      console.warn('[openswarm] a due claim could not be honoured', String(claim.id), failed.message);
+      continue;
+    }
+    if (!moved) continue;
+    honoured += 1;
+    await bumpParty(String(claim.requester_key), { honoured: 1 });
+  }
+  return honoured;
+}
+
+/**
+ * Every claim on a public infohash that has not been voided, oldest first.
+ * The form asks before it takes anybody's money: a second claim on an infohash
+ * somebody else already holds could be registered but never honoured.
+ */
+export async function claimsOnInfohash(infohashV1: string): Promise<Attestation[]> {
+  const { data } = await db()
+    .from('openswarm_attestations')
+    .select('*')
+    .eq('infohash_v1', infohashV1.toLowerCase())
+    .neq('status', 'voided')
+    .order('created_at', { ascending: true });
+  return (data ?? []).map((row) => toAttestation(row as Record<string, unknown>));
 }
 
 async function bumpParty(key: string, deltas: Partial<Record<'proven' | 'failed' | 'abandoned' | 'honoured' | 'voided', number>>): Promise<void> {
@@ -401,11 +458,25 @@ export function quoteOffer(draft: OfferDraft): { budgetUsd: string; feeUsd: stri
 }
 
 /**
- * Create an offer against an honoured attestation. It is `unpaid` until the
- * money settles: a budget that is not escrowed is not a promise anyone should
- * seed against.
+ * Create an offer against an attestation. It is `unpaid` until the money
+ * settles: a budget that is not escrowed is not a promise anyone should seed
+ * against.
+ *
+ * The term starts when the claim window ends, not when the offer is written. A
+ * public claim cannot be listed, so cannot be seeded, before then, and counting
+ * the window against the term meant a one day offer expired at the very moment
+ * it could first be listed, with the requester having paid for a day nobody
+ * could ever work.
+ *
+ * `sign` lets a caller that holds the requester key put its signature on the
+ * offer record (the site does, for a member's own key). The id is over the
+ * record without `sigs`, so signing never changes it.
  */
-export async function createOffer(draft: OfferDraft, requesterKey: string): Promise<{ offer: Offer; quote: ReturnType<typeof quoteOffer> }> {
+export async function createOffer(
+  draft: OfferDraft,
+  requesterKey: string,
+  options: { sign?: (record: Record<string, unknown> & { type: string }) => Signature } = {}
+): Promise<{ offer: Offer; quote: ReturnType<typeof quoteOffer> }> {
   if (!isKey(requesterKey)) throw new HubError('a requester key is ed25519:<64 hex>');
   const attestation = await getAttestation(draft.attestation);
   if (!attestation) throw new HubError('no such attestation', 404);
@@ -423,7 +494,9 @@ export async function createOffer(draft: OfferDraft, requesterKey: string): Prom
   toMicros(draft.priceUsdPerGibMonth);
 
   const quote = quoteOffer({ ...draft, days, sizeBytes, seeders: { min: seedersMin, max: seedersMax } });
-  const startsAt = new Date();
+  const createdAt = new Date();
+  const windowEnds = attestation.status === 'claimed' && attestation.claimWindowEndsAt ? new Date(attestation.claimWindowEndsAt) : null;
+  const startsAt = windowEnds && windowEnds.getTime() > createdAt.getTime() ? windowEnds : createdAt;
   const expiresAt = new Date(startsAt.getTime() + days * 86_400_000);
 
   const record = {
@@ -443,10 +516,18 @@ export async function createOffer(draft: OfferDraft, requesterKey: string): Prom
     trackers: draft.trackers ?? [],
     startsAt: startsAt.toISOString(),
     expiresAt: expiresAt.toISOString(),
-    createdAt: startsAt.toISOString(),
+    createdAt: createdAt.toISOString(),
     sigs: [] as unknown[],
   };
   const id = recordId(record);
+  if (options.sign) {
+    const signature = options.sign(record);
+    if (signature.key !== requesterKey) throw new HubError('an offer is signed by the requester key', 403);
+    record.sigs = [signature];
+    if (!verifiedBy(record as unknown as SignedRecord, requesterKey)) {
+      throw new HubError('the offer signature does not verify against the requester key', 403);
+    }
+  }
 
   const { data, error } = await db()
     .from('openswarm_offers')
@@ -490,9 +571,82 @@ export async function markOfferPaid(offerId: string, paymentId: string): Promise
   return toOffer(data);
 }
 
+/**
+ * Remember which CoinPay payment a checkout made for an unpaid offer, so the
+ * webhook can tell our own payment from one that merely names the offer. Only
+ * the latest checkout is kept: a member who asks twice has two valid payment
+ * pages and one row to remember them in.
+ */
+export async function bindOfferPayment(offerId: string, paymentId: string): Promise<void> {
+  await db().from('openswarm_offers').update({ payment_id: paymentId }).eq('id', offerId).eq('status', 'unpaid');
+}
+
+/** The payment bound to an offer by its last checkout, or by the payment that funded it. */
+export async function offerPaymentId(offerId: string): Promise<string | null> {
+  const { data } = await db().from('openswarm_offers').select('payment_id').eq('id', offerId).maybeSingle();
+  return (data?.payment_id as string | null | undefined) ?? null;
+}
+
 export async function getOffer(id: string): Promise<Offer | null> {
   const { data } = await db().from('openswarm_offers').select('*').eq('id', id).maybeSingle();
   return data ? toOffer(data) : null;
+}
+
+/**
+ * Close every funded offer whose term has run out: the offer becomes `settled`
+ * and the leases still on it become `ended`.
+ *
+ * `settled` has been in the status list since the first migration and nothing
+ * ever set it, so an offer past its term stayed `active` with `proven` leases
+ * for good. What a settled offer did not spend (`budget_usd - spent_usd`) is
+ * the refundable part; paying it back is not built yet.
+ */
+export async function settleExpiredOffers(now = new Date()): Promise<number> {
+  const { data, error } = await db()
+    .from('openswarm_offers')
+    .update({ status: 'settled' })
+    .in('status', ['pending', 'active'])
+    .lt('expires_at', now.toISOString())
+    .select('id');
+  if (error) return 0;
+  const ids = (data ?? []).map((row) => String(row.id));
+  if (ids.length) {
+    await db().from('openswarm_leases').update({ status: 'ended' }).in('offer_id', ids).in('status', ['fetching', 'proven', 'lapsed']);
+  }
+  return ids.length;
+}
+
+export interface RequesterOffer {
+  offer: Offer;
+  attestation: Attestation;
+  /** The status of every lease ever taken on the offer. */
+  leases: LeaseStatus[];
+}
+
+/** A requester's own offers, newest first, each with its attestation and its leases. */
+export async function listOffersFor(requesterKey: string, limit = 50): Promise<RequesterOffer[]> {
+  const { data, error } = await db()
+    .from('openswarm_offers')
+    .select('*, openswarm_attestations!inner(*)')
+    .eq('requester_key', requesterKey)
+    .order('created_at', { ascending: false })
+    .limit(Math.min(100, Math.max(1, limit)));
+  if (error) throw new HubError(`could not read the offers: ${error.message}`, 500);
+  const rows = (data ?? []) as unknown as Array<Record<string, unknown>>;
+  const ids = rows.map((row) => String(row.id));
+  const byOffer = new Map<string, LeaseStatus[]>();
+  if (ids.length) {
+    const { data: leases } = await db().from('openswarm_leases').select('offer_id, status').in('offer_id', ids);
+    for (const lease of leases ?? []) {
+      const id = String(lease.offer_id);
+      byOffer.set(id, [...(byOffer.get(id) ?? []), lease.status as LeaseStatus]);
+    }
+  }
+  return rows.map((row) => ({
+    offer: toOffer(row),
+    attestation: toAttestation(row.openswarm_attestations as Record<string, unknown>),
+    leases: byOffer.get(String(row.id)) ?? [],
+  }));
 }
 
 /**
@@ -579,6 +733,15 @@ function toLease(row: Record<string, unknown>): Lease {
 }
 
 /**
+ * What a seeder signs to take a lease: the offer id and its own key, and
+ * nothing else. One definition, so a signer in this codebase (the house
+ * seeder) and `takeLease` can never disagree about the bytes.
+ */
+export function leaseRequestRecord(offerId: string, seederKey: string): { openswarm: string; type: 'paid2seed.lease.request'; offer: string; seeder: string } {
+  return { openswarm: OPENSWARM_VERSION, type: 'paid2seed.lease.request', offer: offerId, seeder: seederKey };
+}
+
+/**
  * Take a slot on an offer.
  *
  * The seeder proves it holds the key by signing the offer id, must already be
@@ -593,20 +756,19 @@ export async function takeLease(input: { offerId: string; seederKey: string; sig
   if (offer.status === 'unpaid') throw new HubError('that offer is not funded yet', 409);
   if (offer.status === 'voided' || offer.status === 'settled') throw new HubError('that offer is closed', 409);
   if (new Date(offer.expiresAt).getTime() <= Date.now()) throw new HubError('that offer has expired', 409);
+  // The market hides an offer until its claim is honoured, but an offer id can
+  // be known without the market. Nobody is paid to seed inside the window a
+  // notice has to void the claim; that is what the window is for.
+  const attestation = await getAttestation(offer.attestationId);
+  if (attestation?.status !== 'honoured') throw new HubError('that offer is not listed yet', 409);
 
   // The signature is over a record shaped like the wire's, so one verifier serves both.
-  const proof = {
-    openswarm: OPENSWARM_VERSION,
-    type: 'paid2seed.lease.request',
-    offer: offer.id,
-    seeder: input.seederKey,
-    createdAt: new Date().toISOString(),
-    sigs: [{ alg: 'ed25519', key: input.seederKey, sig: input.sig }],
-  } as SignedRecord;
   // The signed bytes must not include a timestamp the caller did not sign, so
   // verify over the stable part only.
-  const stable = { openswarm: OPENSWARM_VERSION, type: 'paid2seed.lease.request', offer: offer.id, seeder: input.seederKey };
-  const signable = { ...stable, sigs: proof.sigs } as unknown as SignedRecord;
+  const signable = {
+    ...leaseRequestRecord(offer.id, input.seederKey),
+    sigs: [{ alg: 'ed25519', key: input.seederKey, sig: input.sig }],
+  } as unknown as SignedRecord;
   if (!verifiedBy(signable, input.seederKey)) {
     throw new HubError('sign the offer id with the seeder key to take a lease', 403);
   }

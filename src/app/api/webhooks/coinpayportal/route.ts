@@ -396,7 +396,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   // -------------------------------------------------------------------------
-  // Pass payments (VOD, seedbox rentals, IPTV resale passes): CoinPay sends
+  // Pass payments (VOD, seedbox rentals, IPTV resale passes, swarm offers): CoinPay sends
   // every event to this one business webhook, so they are dispatched on the
   // metadata.type their checkout set (src/lib/coinpayportal/grant-webhooks.ts).
   // Each handler flips its grant once, so redeliveries are no-ops.
@@ -410,6 +410,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         amountCrypto: payload.data.amount_crypto || null,
         currency: payload.data.currency || null,
         txHash: payload.data.tx_hash || payload.data.merchant_tx_hash || null,
+        amountUsd: payload.data.amount_usd || null,
+        metadata: payload.data.metadata ?? null,
       });
       log(requestId, outcome.handled ? 'INFO' : 'WARN', 'Pass payment webhook', {
         kind: grantKind,

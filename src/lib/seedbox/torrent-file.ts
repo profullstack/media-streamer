@@ -148,6 +148,78 @@ export function readTorrent(bytes: Buffer): TorrentSummary | null {
   }
 }
 
+/** A bencoded integer's value, given where it starts, or null when it is not a whole number. */
+function intAt(buf: Buffer, start: number, end: number): number | null {
+  if (buf[start] !== INT) return null;
+  const value = Number(buf.toString('ascii', start + 1, end - 1));
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/** Sum every file length under a BEP 52 `file tree`: a leaf is the dictionary under the empty key. */
+function treeBytes(buf: Buffer, from: number): number | null {
+  let total = 0;
+  for (const { key, start } of entries(buf, from)) {
+    if (buf[start] !== DICT) return null;
+    if (key === '') {
+      for (const leaf of entries(buf, start)) {
+        if (leaf.key !== 'length') continue;
+        const length = intAt(buf, leaf.start, leaf.end);
+        if (length === null) return null;
+        total += length;
+      }
+    } else {
+      const inner = treeBytes(buf, start);
+      if (inner === null) return null;
+      total += inner;
+    }
+  }
+  return total;
+}
+
+/**
+ * The exact payload size a .torrent describes, in bytes, or null.
+ *
+ * The same scan as `readTorrent`, for the one number it does not return: a
+ * single-file torrent's `length`, the sum of `files[].length`, or for a v2-only
+ * torrent the lengths in its `file tree`. Hiring a seeder is priced per byte,
+ * and this is the only place the size is a fact rather than somebody's word.
+ */
+export function torrentSizeBytes(bytes: Buffer): number | null {
+  if (bytes.length === 0 || bytes.length > MAX_TORRENT_BYTES) return null;
+  try {
+    for (const { key, start } of entries(bytes)) {
+      if (key !== 'info') continue;
+      let single: number | null = null;
+      let listed: number | null = null;
+      let tree: number | null = null;
+      for (const inner of entries(bytes, start)) {
+        if (inner.key === 'length') single = intAt(bytes, inner.start, inner.end);
+        else if (inner.key === 'files' && bytes[inner.start] === LIST) {
+          listed = 0;
+          for (let cursor = inner.start + 1; bytes[cursor] !== END && cursor < inner.end; ) {
+            const fileEnd = spanEnd(bytes, cursor);
+            for (const field of entries(bytes, cursor)) {
+              if (field.key !== 'length') continue;
+              const length = intAt(bytes, field.start, field.end);
+              if (length === null) return null;
+              listed += length;
+            }
+            cursor = fileEnd;
+          }
+        } else if (inner.key === 'file tree' && bytes[inner.start] === DICT) {
+          tree = treeBytes(bytes, inner.start);
+        }
+      }
+      // A hybrid torrent carries both forms for the same files; the v1 one wins.
+      const size = single ?? listed ?? tree;
+      return size !== null && size > 0 ? size : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /** A magnet URI for a torrent we just read, carrying its own announce list. */
 export function magnetFor({ infoHash, name, trackers, webseeds = [] }: TorrentSummary): string {
   const parts = [`magnet:?xt=urn:btih:${infoHash}`];

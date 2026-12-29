@@ -12,6 +12,8 @@ import DOMPurify from 'isomorphic-dompurify';
 import { MainLayout } from '@/components/layout';
 import { getAttestation, getOffer } from '@/lib/openswarm/service';
 import { readmeSummary, renderReadme } from '@/lib/openswarm/markdown';
+// Where notices go. The link used to point at /contact, which legal mode answers 410.
+import { DMCA_CONTACT_EMAIL } from '@/lib/seedbox/rental/terms';
 
 export const dynamic = 'force-dynamic';
 
@@ -128,9 +130,9 @@ export default async function SwarmPage({ params }: { params: Promise<{ id: stri
 
         <p className="text-sm text-text-muted">
           Something wrong with this listing?{' '}
-          <Link href="/contact" className="text-accent-primary hover:underline">
+          <a href={`mailto:${DMCA_CONTACT_EMAIL}`} className="text-accent-primary hover:underline">
             File a notice
-          </Link>
+          </a>
           . An attestation that is voided takes every offer and lease on it with it.
         </p>
       </div>

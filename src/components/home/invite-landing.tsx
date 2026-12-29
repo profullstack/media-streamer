@@ -20,6 +20,7 @@ import {
   Check,
   House,
   LineChart,
+  Magnet,
   Newspaper,
   PartyPopper,
   Podcast,
@@ -37,6 +38,7 @@ import { cn } from '@/lib/utils';
 const ICONS: Record<string, LucideIcon> = {
   'live-tv': Tv,
   seedboxes: Server,
+  'hire-a-seeder': Magnet,
   'go-live': Radio,
   news: Newspaper,
   rss: Rss,

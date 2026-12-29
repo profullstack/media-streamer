@@ -5,6 +5,10 @@
  * infohash. Every row carries the basis and the visibility in words, because
  * that is the difference between being asked to hold a stranger's ciphertext
  * and being asked to seed an openly licensed dataset in the clear.
+ *
+ * It is also where a member posts a request (./hire-seeder.tsx). The page is
+ * part of a paid plan (PAID_FEATURES in src/lib/legal-mode.ts), so everybody
+ * who reaches it can use the form.
  */
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -12,6 +16,7 @@ import { MainLayout } from '@/components/layout';
 import { listMarket } from '@/lib/openswarm/service';
 import { describeLane } from '@/lib/openswarm/lanes';
 import type { MarketRow } from '@/lib/openswarm/types';
+import { HireSeeder } from './hire-seeder';
 
 export const dynamic = 'force-dynamic';
 
@@ -117,6 +122,8 @@ export default async function SwarmMarketPage(): Promise<React.ReactElement> {
             .
           </p>
         </div>
+
+        <HireSeeder />
 
         {error ? <p className="text-status-error">{error}</p> : null}
 

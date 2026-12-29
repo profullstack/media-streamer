@@ -15,10 +15,12 @@ import { handleVodWebhook } from '@/lib/vod';
 import { handleShareWebhook } from '@/lib/seedbox/shares';
 import { handleIptvShareWebhook } from '@/lib/iptv/shares';
 import { getRentalService } from '@/lib/seedbox/rental/service';
+import { OFFER_PAYMENT_TYPE, handleOfferWebhook } from '@/lib/openswarm/hire';
 
 /** The `metadata.type` each grant checkout sets, as stored on the CoinPay payment. */
 // seedbox_gb: a prepaid GB pack for the BitTorrented seedbox (src/lib/seedbox/rental).
-export const GRANT_KINDS = ['vod', 'seedbox_share', 'iptv_share', 'seedbox_gb'] as const;
+// pay2seed_offer: the budget of a hire-a-seeder offer on the swarm market (src/lib/openswarm/hire.ts).
+export const GRANT_KINDS = ['vod', 'seedbox_share', 'iptv_share', 'seedbox_gb', OFFER_PAYMENT_TYPE] as const;
 export type GrantKind = (typeof GRANT_KINDS)[number];
 
 export function grantKindOf(metadata: Record<string, unknown> | null | undefined): GrantKind | null {
@@ -33,6 +35,10 @@ export interface GrantWebhookInput {
   currency?: string | null;
   blockchain?: string | null;
   txHash?: string | null;
+  /** What was paid, in USD, as CoinPay reports it. Only the offer handler reads it. */
+  amountUsd?: string | number | null;
+  /** The payment's own metadata. An offer is found by the id its checkout put there. */
+  metadata?: Record<string, unknown> | null;
 }
 
 export interface GrantWebhookOutcome {
@@ -59,5 +65,12 @@ export async function dispatchGrantWebhook(kind: GrantKind, input: GrantWebhookI
       return handleIptvShareWebhook(payload);
     case 'seedbox_gb':
       return getRentalService().handleWebhook({ type: payload.type, paymentId: payload.paymentId });
+    case OFFER_PAYMENT_TYPE:
+      return handleOfferWebhook({
+        type: payload.type,
+        paymentId: payload.paymentId,
+        amountUsd: input.amountUsd ?? null,
+        metadata: input.metadata ?? null,
+      });
   }
 }

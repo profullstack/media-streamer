@@ -26,6 +26,7 @@ import { supabaseRentalRepo, type RentalRepo, type RentalTorrent } from './repos
 import { RENTAL_TERMS_VERSION } from './terms';
 import { isCoinPayPaymentUrl } from './checkout-url';
 import { TorlinkClient, torlinkMagnet, type FileEntry, type TorlinkTorrent } from './torlink';
+import { houseHolds } from '@/lib/openswarm/house/repository';
 
 export const GB_PAYMENT_TYPE = 'seedbox_gb';
 
@@ -57,6 +58,13 @@ export interface RentalDeps {
   isUp?: HealthProbe;
   /** 0 <= n < 1, for choosing among equal hosts. Defaults to Math.random. */
   random?: () => number;
+  /**
+   * Does something other than a renter still need this torrent on this host? The house
+   * seeder (src/lib/openswarm/house) keeps leased torrents on the same hosts and reuses
+   * a renter's copy when there is one, so a renter removing their row, or running out
+   * of GB, must not delete or pause what a paid lease is still seeding.
+   */
+  heldElsewhere?: (hostId: string, infohash: string) => Promise<boolean>;
 }
 
 export interface RentalOverview {
@@ -106,6 +114,16 @@ export function createRentalService(deps: RentalDeps) {
   }
 
   const random = deps.random ?? Math.random;
+
+  /** Fails toward keeping: if the lease table cannot be read, nothing is deleted or paused on its account. */
+  async function heldElsewhere(hostId: string, infohash: string): Promise<boolean> {
+    if (!deps.heldElsewhere) return false;
+    try {
+      return await deps.heldElsewhere(hostId, infohash);
+    } catch {
+      return true;
+    }
+  }
 
   /** Any one of them: every host is the same product at the same price. */
   function anyOf<T>(items: T[]): T | null {
@@ -320,7 +338,9 @@ export function createRentalService(deps: RentalDeps) {
       if (!entry || entry.complete) continue;
       const hasGb = (await balanceOf(row.userId)) > 0;
       if (!hasGb && row.status === 'active') {
-        if (!funded.has(row.infohash)) await torlink.control(row.infohash, 'pause');
+        if (!funded.has(row.infohash) && !(await heldElsewhere(host.id, row.infohash))) {
+          await torlink.control(row.infohash, 'pause');
+        }
         await repo.updateTorrent(row.id, { status: 'paused' });
         row.status = 'paused';
       } else if (hasGb && row.status === 'paused') {
@@ -388,7 +408,7 @@ export function createRentalService(deps: RentalDeps) {
     const torlink = host ? client(host) : null;
     if (!torlink) return;
     const others = (await repo.listLiveTorrents(row.hostId)).filter((t) => t.infohash === row.infohash && t.id !== row.id);
-    if (others.length === 0) await torlink.control(row.infohash, 'delete');
+    if (others.length === 0 && !(await heldElsewhere(row.hostId, row.infohash))) await torlink.control(row.infohash, 'delete');
   }
 
   async function readyTorrent(userId: string, torrentId: string): Promise<{ row: RentalTorrent; torlink: TorlinkClient }> {
@@ -476,6 +496,7 @@ export function getRentalService(): RentalService {
       env: processEnv,
       fetchImpl: (...args) => fetch(...args),
       createPayment: (params) => getCoinPayPortalClient().createPayment(params),
+      heldElsewhere: (hostId, infohash) => houseHolds(hostId, infohash),
     });
   }
   return service;

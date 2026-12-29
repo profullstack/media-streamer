@@ -30,6 +30,11 @@ export const SITE_OFFLINE = true;
 // And the customer webhooks API: a member's integration calls it with a btr_ API token,
 // which the member gate cannot read, and the route answers 401 to anything but a valid
 // token or session itself (lib/webhooks/auth.ts).
+// And the OpenSwarm hub record: it is where a client of the open protocol looks first
+// (src/lib/openswarm/service.ts hubRecord), so it has to answer a stranger.
+// And the house seeder's scheduled pass: its caller is a cron job holding CRON_SECRET,
+// which is not a member's token, so the member check here answered it 401 before the
+// route could look at the secret. The route refuses anything without it.
 const STILL_SERVED = [
   '/api/health',
   '/api/webhooks',
@@ -40,6 +45,8 @@ const STILL_SERVED = [
   // "Get from logicsrc" (src/lib/logicsrc): the route sends a signed-out visitor to
   // /login and back rather than to a 401. The manifest and webhook skip the proxy.
   '/api/v1/logicsrc/grant',
+  '/.well-known/openswarm-hub.json',
+  '/api/cron/openswarm-house',
 ];
 
 export function stillServed(pathname: string): boolean {

@@ -58,6 +58,9 @@ const ALLOWED = [
   '/api/referrals',
   '/api/webhooks',
   '/api/cron/expire-subscriptions',
+  // The house seeder's scheduled pass (src/lib/openswarm/house). It carries CRON_SECRET,
+  // not a session; the market it works is the paid feature below.
+  '/api/cron/openswarm-house',
   // pages about us, and things that hold no third-party content
   '/terms',
   '/privacy',
@@ -136,6 +139,17 @@ export const PAID_FEATURES: PaidFeature[] = [
     href: '/seedboxes',
     // /api/seedbox/rental: our own seedbox, prepaid per GB (src/lib/seedbox/rental).
     prefixes: ['/seedboxes', '/api/account/seedbox', '/api/account/seedboxes', '/api/seedbox/add', '/api/seedbox/stream', '/api/seedbox/rental'],
+  },
+  {
+    // Hire a seeder (Anthony, 2026-12-29: "this was hire a seeder ... do that"). The swarm
+    // market: a member attests what they may share, pays to keep it online, and our own
+    // seedboxes hold it (src/lib/openswarm/house). The hub record clients read first,
+    // /.well-known/openswarm-hub.json, is not under these prefixes and stays public.
+    key: 'hire-a-seeder',
+    label: 'Hire a seeder',
+    blurb: 'Pay to keep a torrent you may share online. Our seedboxes hold it and are paid per proven period.',
+    href: '/swarm',
+    prefixes: ['/swarm', '/api/openswarm'],
   },
   {
     key: 'go-live',
