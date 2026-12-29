@@ -16,13 +16,20 @@
  * and how long it seeds is theirs to say.
  *
  * Every box, not one (the same day: "let me seed it on all my nodes so it has
- * seeders"). The page uploads the files to each box in turn, and each checks
- * them and seeds with no limit. The obvious shortcut, uploading once and
- * handing the other boxes the .torrent to copy from the first over BitTorrent,
- * was tried against our own pool on 2026-12-29 and did not work: four hosts
- * listed each other as peers and sat at zero percent for four minutes, twice.
- * Boxes that do not accept incoming peer connections cannot fetch from each
- * other. An upload does not depend on that. The pool rule of one copy per
+ * seeders"). The files are uploaded ONCE, to one box. Every other box the
+ * account may use is then handed the .torrent, also with no limit, and copies
+ * the data from the first over BitTorrent, at whatever speed the boxes have
+ * between them instead of the member's own uplink.
+ *
+ * That only works if the first box can be reached by peers, and for one evening
+ * it could not: every daemon listened on a random port its firewall did not
+ * allow, the boxes sat at zero percent, and the page was changed to upload to
+ * each box in turn. Anthony then spent an hour sending 193 MB at 100 KB/s to
+ * the first of five boxes and reasonably believed it was seeded. The daemons
+ * now run with a fixed peer port (51413) that the firewalls allow, and the same
+ * hand-over was measured working: 20 MB on a second box 45 seconds after the
+ * first finished. A box behind a firewall we do not control (one pool host is)
+ * still gets its copy, because it dials out. The pool rule of one copy per
  * torrent is about what renters pay for; this is the owner asking for copies.
  *
  * Whose boxes. A member's own connected seedboxes that have an HTTP API (the
@@ -77,6 +84,8 @@ export interface OwnSeedTorlink {
   uploadStatus(infohash: string): Promise<UploadAnswer<UploadListing>>;
   uploadPut(infohash: string, index: number, offset: number, bytes: ArrayBuffer): Promise<UploadAnswer<{ have: number }>>;
   uploadFinish(infohash: string, options?: { forever?: boolean }): Promise<UploadAnswer<{ outcome: string }>>;
+  addTorrent(torrentBase64: string, options?: { forever?: boolean }): Promise<{ ok: boolean; message: string; duplicate?: boolean }>;
+  network(): Promise<{ online: boolean; peerPort: number | null; incoming: number } | null>;
   control(infohash: string, action: 'seed-time' | 'start-seed', options?: { forever?: boolean }): Promise<boolean>;
 }
 
@@ -98,11 +107,26 @@ export interface OwnSeedDeps {
 /** One box and what it says about the torrent. */
 export interface Seeder {
   label: string;
-  /** `seeding`, `fetching` (still checking or downloading), `waiting` (has it, not seeding), `absent` or `unreachable`. */
+  /** `seeding`, `fetching` (copying it from another box), `waiting` (added, no data yet), `absent` or `unreachable`. */
   status: 'seeding' | 'fetching' | 'waiting' | 'absent' | 'unreachable';
   /** 0 to 100. */
   progress: number;
   peers: number;
+}
+
+/** One box and everything on it, for the status page. */
+export interface BoxOverview {
+  id: string;
+  label: string;
+  kind: 'own' | 'pool';
+  /** False when the box's torlink did not answer. */
+  reachable: boolean;
+  /** The port it takes peers on, when it is listening. */
+  peerPort: number | null;
+  /** Peers that connected IN since the daemon started; null when it could not be asked. */
+  incomingPeers: number | null;
+  seeding: number;
+  torrents: { infohash: string; name: string | null; status: string; progress: number; peers: number; complete: boolean; noTimeLimit: boolean }[];
 }
 
 /** What the upload panel reads: the shape of a hired upload's view, plus who else is seeding. */
@@ -259,9 +283,11 @@ export function createOwnSeedService(deps: OwnSeedDeps) {
   }
 
   /**
-   * Every file is on the box: seed it there with no time limit. A box that had
-   * already finished the torrent keeps it, gets the limit, and is started again
-   * if it had stopped.
+   * Every file is on the box: seed it there with no time limit, then hand the
+   * .torrent to every other box, also with no limit, to copy from this one. A
+   * box that already had the torrent keeps it, gets the limit, and is started
+   * again if it had stopped. One box failing to take it does not undo the
+   * others; the view says where each stands.
    */
   async function finish(accountId: string, targetId: string, infohash: string, torrentBase64: unknown): Promise<OwnSeedView> {
     const { chosen, all } = await target(accountId, targetId);
@@ -288,7 +314,20 @@ export function createOwnSeedService(deps: OwnSeedDeps) {
         });
     }
 
-    if (chosen.kind === 'pool' && deps.indexSeeded) {
+    const others = all.filter((box) => box.id !== chosen.id);
+    await Promise.all(
+      others.map(async (box) => {
+        const other = deps.torlink(box);
+        const sent = await other.addTorrent(torrent.base64, { forever: true });
+        if (sent.ok && sent.duplicate) {
+          await other.control(infohash, 'seed-time', { forever: true });
+          await other.control(infohash, 'start-seed');
+        }
+      })
+    );
+
+    // On one of OUR boxes now, whether it was uploaded there or handed there.
+    if ([chosen, ...others].some((box) => box.kind === 'pool') && deps.indexSeeded) {
       // The upload stands whether or not the index takes it.
       await deps.indexSeeded({ torrentBase64: torrent.base64, accountId }).catch((error: unknown) => {
         console.error('[seedbox] could not index a torrent seeded on the pool', error instanceof Error ? error.message : error);
@@ -300,7 +339,44 @@ export function createOwnSeedService(deps: OwnSeedDeps) {
     return toView(listing.value, chosen, torrent.trackers, await seedersOf(infohash, chosen, all));
   }
 
-  return { targetsFor, open, view, putChunk, finish };
+  /**
+   * Every box the account may use and what is on it: the page that answers
+   * "where are my seedboxes, and what is each one doing". A box that does not
+   * answer is listed as such instead of being left out.
+   */
+  async function overview(accountId: string): Promise<BoxOverview[]> {
+    const all = await targetsFor(accountId);
+    return Promise.all(
+      all.map(async (box): Promise<BoxOverview> => {
+        const client = deps.torlink(box);
+        const [listed, net] = await Promise.all([client.status(), client.network()]);
+        const torrents = listed
+          ? [...listed.values()].map((entry) => ({
+              infohash: entry.infohash,
+              name: entry.name,
+              status: entry.status,
+              progress: entry.progress,
+              peers: entry.peers,
+              complete: entry.complete,
+              // A torrent's own limit of zero is "never stop"; no limit of its own means the daemon's default.
+              noTimeLimit: entry.seedTimeMs === 0,
+            }))
+          : [];
+        return {
+          id: box.id,
+          label: box.label,
+          kind: box.kind,
+          reachable: listed !== null,
+          peerPort: net?.peerPort ?? null,
+          incomingPeers: net ? net.incoming : null,
+          seeding: torrents.filter((entry) => entry.complete && entry.status === 'seeding').length,
+          torrents,
+        };
+      })
+    );
+  }
+
+  return { targetsFor, open, view, putChunk, finish, overview };
 }
 
 export type OwnSeedService = ReturnType<typeof createOwnSeedService>;

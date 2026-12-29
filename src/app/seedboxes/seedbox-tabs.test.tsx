@@ -8,6 +8,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 vi.mock('@/hooks/use-auth', () => ({ useAuth: () => ({ user: { is_admin: false } }) }));
 vi.mock('./add-torrent', () => ({ AddTorrent: () => <div>add form</div> }));
 vi.mock('./seed-my-files', () => ({ SeedMyFiles: () => <div>create form</div> }));
+vi.mock('./my-boxes', () => ({ MyBoxes: () => <div>my boxes</div> }));
 vi.mock('./seedbox-manager', () => ({ SeedboxManager: () => <div>setup</div> }));
 vi.mock('./torlink-status', () => ({ TorlinkStatus: () => <div>status</div> }));
 vi.mock('./rent-out', () => ({ RentOut: () => <div>rent out</div> }));
