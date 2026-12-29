@@ -186,6 +186,11 @@ export function statusView(httpStatus: number, body: StatusResponse | null, fetc
   return 'live';
 }
 
+/** `?id=<box>` for the routes that take one, or nothing for the default box. */
+export function withBox(boxId: string): string {
+  return boxId ? `?id=${encodeURIComponent(boxId)}` : '';
+}
+
 export type TorrentAction = 'pause' | 'resume' | 'start-seed' | 'stop-seed' | 'remove' | 'delete';
 
 /** The control buttons that make sense for a torrent in its current state. */
@@ -277,6 +282,11 @@ export function TorlinkStatus(): React.ReactElement {
   // of cleanup requests at a daemon we already know can wedge.
   const autoCleaned = useRef(false);
   const [httpStatus, setHttpStatus] = useState(200);
+  // An account can have several seedboxes; this tab shows one at a time. Empty
+  // means the default box, which is all it could ever show before.
+  const [boxes, setBoxes] = useState<{ id: string | null; name: string | null; isDefault: boolean }[]>([]);
+  const [boxId, setBoxId] = useState('');
+  const boxRef = useRef('');
   // Mirrors the locked state for the poller, which must not re-create on render.
   const lockedRef = useRef(false);
   const lastAsked = useRef(0);
@@ -294,18 +304,30 @@ export function TorlinkStatus(): React.ReactElement {
     // its last snapshot forever, showing a stale timestamp and no error at all.
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), STATUS_CLIENT_TIMEOUT_MS);
+    const asked = boxRef.current;
+    let stale = false;
     try {
-      const res = await fetch('/api/account/seedbox/status', {
+      const res = await fetch(`/api/account/seedbox/status${withBox(asked)}`, {
         cache: 'no-store',
         signal: controller.signal,
       });
       const json = (await res.json().catch(() => ({}))) as StatusResponse;
+      // The owner switched boxes while this was in flight: it is the old box's
+      // answer. Drop it and ask the new box at once (see `finally`).
+      if (asked !== boxRef.current) {
+        stale = true;
+        return;
+      }
       lockedRef.current = statusView(res.status, json, null) === 'vault_locked';
       setHttpStatus(res.status);
       setData(json);
       setFetchError(null);
       setUpdatedAt(Date.now());
     } catch (err) {
+      if (asked !== boxRef.current) {
+        stale = true;
+        return;
+      }
       const aborted = err instanceof Error && (err.name === 'AbortError' || /abort/i.test(err.message));
       // This is OUR server not answering, not the seedbox: the route reports an
       // unreachable seedbox as a normal answer. Say so, or the owner goes looking
@@ -320,9 +342,15 @@ export function TorlinkStatus(): React.ReactElement {
     } finally {
       clearTimeout(timeout);
       inFlight.current = false;
-      setLoading(false);
+      if (stale) retry.current();
+      else setLoading(false);
     }
   }, []);
+  // refresh cannot name itself inside its own useCallback; this holds the latest one.
+  const retry = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    retry.current = () => void refresh(true);
+  }, [refresh]);
 
   const runAction = useCallback(
     async (action: TorrentAction, t: Torrent): Promise<void> => {
@@ -332,7 +360,7 @@ export function TorlinkStatus(): React.ReactElement {
       setBusyId(t.id);
       setActionError(null);
       try {
-        const res = await fetch('/api/account/seedbox/control', {
+        const res = await fetch(`/api/account/seedbox/control${withBox(boxRef.current)}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: t.id, action, deleteFiles: action === 'delete' }),
@@ -356,7 +384,7 @@ export function TorlinkStatus(): React.ReactElement {
     setCleaning(true);
     setCleanupNote(null);
     try {
-      const res = await fetch('/api/account/seedbox/cleanup', { method: 'POST' });
+      const res = await fetch(`/api/account/seedbox/cleanup${withBox(boxRef.current)}`, { method: 'POST' });
       const json = (await res.json().catch(() => ({}))) as {
         removed?: number;
         skipped?: string | null;
@@ -378,6 +406,38 @@ export function TorlinkStatus(): React.ReactElement {
       setCleaning(false);
     }
   }, [refresh]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch('/api/account/seedboxes', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : { seedboxes: [] }))
+      .then((json: { seedboxes?: { id: string | null; name: string | null; isDefault: boolean }[] }) => {
+        if (!cancelled) setBoxes(json.seedboxes ?? []);
+      })
+      .catch(() => {
+        // No picker then: the tab shows the default box, as it always did.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const switchBox = useCallback(
+    (id: string): void => {
+      boxRef.current = id;
+      setBoxId(id);
+      // The other box's torrents and errors are not this one's.
+      setData(null);
+      setFetchError(null);
+      setActionError(null);
+      setCleanupNote(null);
+      setLoading(true);
+      lockedRef.current = false;
+      autoCleaned.current = false;
+      void refresh(true);
+    },
+    [refresh]
+  );
 
   useEffect(() => {
     void refresh(true);
@@ -436,6 +496,24 @@ export function TorlinkStatus(): React.ReactElement {
 
   return (
     <div className="space-y-4">
+      {boxes.length > 1 ? (
+        <label className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="font-medium text-text-primary">Seedbox</span>
+          <select
+            value={boxId}
+            onChange={(e) => switchBox(e.target.value)}
+            className="rounded-lg border border-border bg-bg-secondary px-3 py-1.5 text-sm text-text-primary"
+          >
+            {boxes.map((box) => (
+              <option key={box.id ?? 'default'} value={box.isDefault ? '' : (box.id ?? '')}>
+                {box.name ?? 'Unnamed'}
+                {box.isDefault ? ' (default)' : ''}
+              </option>
+            ))}
+          </select>
+          <span className="text-xs text-text-tertiary">Each torrent is on one of your {boxes.length} seedboxes.</span>
+        </label>
+      ) : null}
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs text-text-tertiary">
           <span

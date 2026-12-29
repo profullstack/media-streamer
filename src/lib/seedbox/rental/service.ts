@@ -55,6 +55,8 @@ export interface RentalDeps {
   createPayment: CreatePayment;
   /** Liveness of a host's add-API (./health.ts). Defaults to a cached /health probe. */
   isUp?: HealthProbe;
+  /** 0 <= n < 1, for choosing among equal hosts. Defaults to Math.random. */
+  random?: () => number;
 }
 
 export interface RentalOverview {
@@ -103,10 +105,37 @@ export function createRentalService(deps: RentalDeps) {
     return hosts.filter((_, i) => up[i]);
   }
 
+  const random = deps.random ?? Math.random;
+
+  /** Any one of them: every host is the same product at the same price. */
+  function anyOf<T>(items: T[]): T | null {
+    if (items.length === 0) return null;
+    return items[Math.min(items.length - 1, Math.floor(random() * items.length))] ?? null;
+  }
+
   async function pickHost(hostId?: string | null): Promise<RentalHost | null> {
     const usable = await liveHosts(await repo.listHosts());
     if (hostId) return usable.find((h) => h.id === hostId) ?? null;
-    return usable[0] ?? null;
+    return anyOf(usable);
+  }
+
+  /**
+   * Where a torrent goes. One physical copy per torrent, and no redundancy:
+   *  - the renter already has it somewhere: that host, so their list never holds
+   *    the same torrent twice;
+   *  - another renter has it: that host, so both list entries are the one copy
+   *    torlink already holds for the infohash (nothing is downloaded again);
+   *  - nobody has it: any live host, chosen at random so the load spreads.
+   */
+  async function hostForTorrent(userId: string, infohash: string): Promise<RentalHost | null> {
+    const usable = await liveHosts(await repo.listHosts());
+    const held = (await repo.listLiveTorrentsByInfohash(infohash)).filter((t) => t.status !== 'conflict');
+    const byId = (id: string): RentalHost | undefined => usable.find((h) => h.id === id);
+    const mine = held.find((t) => t.userId === userId && byId(t.hostId));
+    if (mine) return byId(mine.hostId) ?? null;
+    const theirs = held.find((t) => byId(t.hostId));
+    if (theirs) return byId(theirs.hostId) ?? null;
+    return anyOf(usable);
   }
 
   async function toPublic(hosts: RentalHost[]): Promise<PublicRentalHost[]> {
@@ -215,7 +244,7 @@ export function createRentalService(deps: RentalDeps) {
     if (!isValidMagnet(magnetInput)) throw new RentalError('Paste a magnet link', 400);
     const parsed = parseMagnet(magnetInput);
     if (!parsed) throw new RentalError('Could not read the infohash from that magnet link', 400);
-    const host = await pickHost();
+    const host = await hostForTorrent(userId, parsed.infohash);
     const torlink = host ? client(host) : null;
     if (!host || !torlink) throw new RentalError('No seedbox capacity is open right now', 503);
     const sent = await torlink.add(torlinkMagnet(magnetInput, parsed.infohash));

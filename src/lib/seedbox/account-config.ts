@@ -202,6 +202,28 @@ async function buildConfig(row: SeedboxRow | null): Promise<SeedboxConfig | null
   return config;
 }
 
+/** One of the account's seedboxes, opened and ready for the transports. */
+export interface LoadedSeedbox {
+  id: string;
+  name: string | null;
+  isDefault: boolean;
+  config: SeedboxConfig;
+}
+
+/**
+ * Every seedbox on the account with its secrets opened, default first. For the
+ * callers that must look past the default box: a send that picks one, and
+ * progress or playback that has to find where a torrent went.
+ */
+export async function loadAllSeedboxes(accountId: string): Promise<LoadedSeedbox[]> {
+  const out: LoadedSeedbox[] = [];
+  for (const row of await fetchRows(accountId)) {
+    const config = await buildConfig(row);
+    if (config) out.push({ id: row.id, name: row.name, isDefault: row.is_default, config });
+  }
+  return out;
+}
+
 /** Secret-free summary for rendering the settings form (no plaintext ever). */
 export async function getSeedboxConfigSummary(
   accountId: string,

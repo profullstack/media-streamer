@@ -7,6 +7,7 @@ import {
   fmtSpeed,
   mergeTorrents,
   statusView,
+  withBox,
   type Torrent,
 } from './torlink-status';
 
@@ -141,5 +142,13 @@ describe('statusView', () => {
   it('waits longer than the status route can take', () => {
     // route: both upstream calls in parallel, 6s at most.
     expect(STATUS_CLIENT_TIMEOUT_MS).toBeGreaterThan(6000 + 3000);
+  });
+});
+
+describe('withBox', () => {
+  it('adds nothing for the default box and an encoded id otherwise', () => {
+    expect(withBox('')).toBe('');
+    expect(withBox('ae8bc9d3-51fb')).toBe('?id=ae8bc9d3-51fb');
+    expect(withBox('a b&c')).toBe('?id=a%20b%26c');
   });
 });

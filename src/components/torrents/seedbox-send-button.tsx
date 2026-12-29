@@ -13,6 +13,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { DownloadIcon, LoadingSpinner, CheckIcon } from '@/components/ui/icons';
 import { formatBytes } from '@/lib/utils';
+import { sentMessage } from '@/lib/seedbox/sent-message';
 
 type SeedboxTransport = 'http' | 'ssh';
 
@@ -157,9 +158,13 @@ export function SeedboxSendButton({
           success?: boolean;
           message?: string;
           error?: string;
+          /** Which of the account's boxes took it (one is picked when there are several). */
+          seedbox?: { id: string; name: string | null };
+          /** The account already had this torrent on that box. */
+          already?: boolean;
         };
         if (res.ok && data.success) {
-          setStatus({ ok: true, message: data.message ?? 'Sent to seedbox' });
+          setStatus({ ok: true, message: sentMessage(data) });
           // Start tracking download progress (torlink /status is HTTP-only).
           if (infohash && access?.transports.includes('http')) setTracking(true);
         } else {

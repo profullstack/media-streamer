@@ -73,6 +73,8 @@ export interface RentalRepo {
   listTorrentsForUser(userId: string): Promise<RentalTorrent[]>;
   /** Every row on a host that is not removed. */
   listLiveTorrents(hostId: string): Promise<RentalTorrent[]>;
+  /** Every row for an infohash, on any host and for any renter, that is not removed. */
+  listLiveTorrentsByInfohash(infohash: string): Promise<RentalTorrent[]>;
   updateTorrent(id: string, patch: { name?: string; status?: TorrentStatus }): Promise<void>;
   chargeTorrent(id: string, sizeBytes: number): Promise<ChargeOutcome>;
 }
@@ -231,6 +233,18 @@ export const supabaseRentalRepo: RentalRepo = {
         .eq('user_id', userId)
         .neq('status', 'removed')
         .order('created_at', { ascending: false })
+    );
+    return ((rows ?? []) as Record<string, unknown>[]).map(toTorrent);
+  },
+
+  async listLiveTorrentsByInfohash(infohash) {
+    const rows = must(
+      await db()
+        .from('seedbox_rental_torrents')
+        .select('*')
+        .eq('infohash', infohash)
+        .neq('status', 'removed')
+        .order('created_at')
     );
     return ((rows ?? []) as Record<string, unknown>[]).map(toTorrent);
   },

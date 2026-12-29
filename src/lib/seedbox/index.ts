@@ -54,12 +54,13 @@ export {
   listSeedboxes,
   loadSeedboxConfigById,
   loadSeedboxForRequest,
+  loadAllSeedboxes,
   createSeedbox,
   renameSeedbox,
   setDefaultSeedbox,
   deleteSeedbox,
 } from './account-config';
-export type { SeedboxConfigInput, SeedboxConfigSummary } from './account-config';
+export type { LoadedSeedbox, SeedboxConfigInput, SeedboxConfigSummary } from './account-config';
 
 // One-click provisioning: install torlnk + start serve/files + open ports over SSH.
 export {

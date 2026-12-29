@@ -15,13 +15,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getCurrentUser } from '@/lib/auth';
-import {
-  hasSeedbox,
-  isValidMagnet,
-  loadSeedboxForRequest,
-  sendTorrentToSeedbox,
-  type SeedboxTransport,
-} from '@/lib/seedbox';
+import { isValidMagnet, type SeedboxTransport } from '@/lib/seedbox';
+import { sendToAccountSeedbox } from '@/lib/seedbox/dispatch';
 import { MAX_TORRENT_BYTES, magnetFor, readTorrent } from '@/lib/seedbox/torrent-file';
 import { withVaultErrors } from '@/lib/vault/route';
 
@@ -63,15 +58,7 @@ async function handlePOST(request: NextRequest): Promise<NextResponse> {
   }
 
   const body = (await request.json().catch(() => ({}))) as AddBody;
-  const seedboxId = typeof body.seedboxId === 'string' ? body.seedboxId : null;
-
-  const config = await loadSeedboxForRequest(user.id, seedboxId);
-  if (!hasSeedbox(config)) {
-    return NextResponse.json(
-      { error: 'No seedbox is connected. Add one in Seedboxes → Setup.' },
-      { status: 403 }
-    );
-  }
+  const seedboxId = typeof body.seedboxId === 'string' && body.seedboxId ? body.seedboxId : null;
 
   let magnet: string;
   let name = typeof body.name === 'string' ? body.name.trim() : '';
@@ -97,19 +84,11 @@ async function handlePOST(request: NextRequest): Promise<NextResponse> {
     );
   }
 
+  // One box: the one this account already has the torrent on, else the one
+  // named here, else any of the account's boxes at random (src/lib/seedbox/dispatch.ts).
   const transport = isTransport(body.transport) ? body.transport : undefined;
-  const result = await sendTorrentToSeedbox(magnet, name, transport, config);
-  if (!result.ok) {
-    return NextResponse.json(
-      { error: result.message, transport: result.transport },
-      { status: 502 }
-    );
-  }
-
-  return NextResponse.json(
-    { success: true, transport: result.transport, message: result.message, name, magnet },
-    { status: 200 }
-  );
+  const sent = await sendToAccountSeedbox({ accountId: user.id, magnet, name, transport, seedboxId });
+  return NextResponse.json(sent.status === 200 ? { ...sent.body, name, magnet } : sent.body, { status: sent.status });
 }
 
 export const POST = withVaultErrors(handlePOST);

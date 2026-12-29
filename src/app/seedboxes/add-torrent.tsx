@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { CheckIcon, LinkIcon, LoadingSpinner, PlusIcon } from '@/components/ui/icons';
+import { sentMessage, type SentAnswer } from '@/lib/seedbox/sent-message';
 
 interface Box {
   id: string | null;
@@ -57,8 +58,8 @@ export function AddTorrent(): React.ReactElement {
         if (!cancelled) setBoxes(data.seedboxes ?? []);
       })
       .catch(() => {
-        // The picker is a convenience; without it the account default is used,
-        // which is what every send did before an account could have several.
+        // The picker is a convenience; without it the server picks one of the
+        // account's boxes at random.
       });
     return () => {
       cancelled = true;
@@ -89,9 +90,9 @@ export function AddTorrent(): React.ReactElement {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+      const data = (await res.json().catch(() => ({}))) as SentAnswer & { error?: string };
       if (res.ok) {
-        setResult({ ok: true, message: data.message ?? 'Sent to seedbox' });
+        setResult({ ok: true, message: sentMessage(data) });
         reset();
       } else {
         setResult({ ok: false, message: data.error ?? `Failed (${res.status})` });
@@ -125,11 +126,11 @@ export function AddTorrent(): React.ReactElement {
             onChange={(e) => setSeedboxId(e.target.value)}
             className="rounded-lg border border-border bg-bg-secondary px-3 py-2 text-sm text-text-primary"
           >
-            <option value="">Default</option>
+            {/* One box per torrent: left on "Any", one is picked at random. */}
+            <option value="">Any (one is picked at random)</option>
             {boxes.map((box) => (
               <option key={box.id ?? 'default'} value={box.id ?? ''}>
                 {box.name ?? 'Unnamed'}
-                {box.isDefault ? ' (default)' : ''}
               </option>
             ))}
           </select>
