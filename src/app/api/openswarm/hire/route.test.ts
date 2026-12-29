@@ -6,9 +6,17 @@ import { randomBytes } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ db: null as unknown, user: null as { id: string } | null, hasVault: true }));
+const state = vi.hoisted(() => ({
+  db: null as unknown,
+  user: null as { id: string } | null,
+  hasVault: true,
+  known: null as { infohash: string; name: string | null; sizeBytes: number; fileCount: number | null; source: string } | null,
+}));
 vi.mock('@/lib/supabase', () => ({ createServerClient: () => state.db }));
 vi.mock('@/lib/auth', () => ({ getCurrentUser: async () => state.user }));
+// What the site knows about a pasted hash. Nothing, unless a test sets it: the real
+// lookup reads the index, the crawl table and our seedboxes.
+vi.mock('@/lib/seedbox/torrent-lookup', () => ({ lookupTorrent: async () => state.known }));
 vi.mock('@/lib/vault/repository', () => ({ getVaultSeal: async () => (state.hasVault ? { v: 2 } : null) }));
 vi.mock('@/lib/coinpayportal/client', () => ({
   getCoinPayPortalClient: () => ({
@@ -48,6 +56,7 @@ beforeEach(() => {
   db = new MemoryDb();
   state.db = db;
   state.user = { id: ALICE };
+  state.known = null;
   state.hasVault = true;
   vi.stubEnv('NEXT_PUBLIC_APP_URL', '');
 });
@@ -72,6 +81,20 @@ describe('/api/openswarm/hire', () => {
     expect(json.quote).toMatchObject({ totalUsd: '1.010000', chargeUsd: 1.01, house: { takes: true } });
     expect(json.consent).toContain('I accept takedown');
     expect(db.tables.size).toBe(0);
+  });
+
+  it('quotes a bare infohash from the size on record, with no size sent', async () => {
+    const hash = '7abd242bcc039e5fdb4d042d664bd35acf980820';
+    state.known = { infohash: hash, name: 'Some Album (2025)', sizeBytes: 3 * 1024 ** 3, fileCount: 11, source: 'index' };
+    const res = await post({ magnet: hash, description: 'An openly licensed album', basis: 'open-license', license: 'CC-BY-4.0', days: 30, quoteOnly: true });
+    expect(res.status).toBe(200);
+    expect((await res.json()).quote).toMatchObject({ infohash: hash, name: 'Some Album (2025)', sizeBytes: 3 * 1024 ** 3, sizeFrom: 'index' });
+  });
+
+  it('asks for the size of a hash nobody has on record', async () => {
+    const res = await post({ magnet: '7abd242bcc039e5fdb4d042d664bd35acf980820', description: 'An openly licensed album', basis: 'open-license', license: 'CC-BY-4.0', days: 30, quoteOnly: true });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/could not find how big this torrent is/);
   });
 
   it('answers 423 with the locked-vault message, and stores nothing', async () => {

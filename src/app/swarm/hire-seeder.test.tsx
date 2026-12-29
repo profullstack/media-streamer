@@ -44,8 +44,11 @@ const quote = {
 let calls: { url: string; method: string; body: Record<string, unknown> }[];
 let answer: (url: string, body: Record<string, unknown>) => Response;
 const assign = vi.fn();
+/** What the site knows about the pasted torrent. Not on record unless a test says so. */
+let lookup: Record<string, unknown>;
 
 beforeEach(() => {
+  lookup = { found: false, infohash: 'a'.repeat(40), name: null };
   calls = [];
   assign.mockReset();
   answer = () => Response.json({ quote });
@@ -56,6 +59,8 @@ beforeEach(() => {
       const method = init.method ?? 'GET';
       const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
       calls.push({ url, method, body });
+      // The lookup the form makes when a magnet or a hash is pasted.
+      if (url.startsWith('/api/openswarm/lookup')) return Response.json(lookup);
       if (method === 'GET') return Response.json(overview);
       return answer(url, body);
     })
@@ -71,9 +76,10 @@ afterEach(() => {
 async function fill(): Promise<void> {
   render(<HireSeeder />);
   await screen.findByText('An unpaid one');
-  fireEvent.click(screen.getByLabelText('A magnet link'));
-  fireEvent.change(screen.getByLabelText('Magnet link'), { target: { value: `magnet:?xt=urn:btih:${'a'.repeat(40)}` } });
-  fireEvent.change(screen.getByLabelText(/^Size \(/), { target: { value: '2' } });
+  fireEvent.click(screen.getByLabelText('A magnet link or an infohash'));
+  fireEvent.change(screen.getByLabelText('Magnet link or infohash'), { target: { value: `magnet:?xt=urn:btih:${'a'.repeat(40)}` } });
+  // Not on record, so the form asks for the size once the lookup has answered.
+  fireEvent.change(await screen.findByLabelText(/^Size \(/, {}, { timeout: 3000 }), { target: { value: '2' } });
   fireEvent.change(screen.getByLabelText(/What it is/), { target: { value: 'A public dataset' } });
   fireEvent.change(screen.getByLabelText(/Licence/), { target: { value: 'CC-BY-4.0' } });
 }
@@ -149,5 +155,37 @@ describe('the hire a seeder form', () => {
     expect(screen.queryByText(/Our seedboxes only take requests under an open licence/)).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/On what basis/), { target: { value: 'own' } });
     expect(screen.getByText(/Our seedboxes only take requests under an open licence/)).toBeInTheDocument();
+  });
+
+  it('takes a bare infohash, finds the torrent on record and does not ask for a size', async () => {
+    lookup = { found: true, infohash: '7abd242bcc039e5fdb4d042d664bd35acf980820', name: 'Some Album (2025)', sizeBytes: 122_517_889, fileCount: 11, source: 'index' };
+    render(<HireSeeder />);
+    await screen.findByText('An unpaid one');
+    fireEvent.click(screen.getByLabelText('A magnet link or an infohash'));
+    fireEvent.change(screen.getByLabelText('Magnet link or infohash'), { target: { value: '7abd242bcc039e5fdb4d042d664bd35acf980820' } });
+
+    expect(await screen.findByText('Some Album (2025)', {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByText(/0\.1 GB, 11 files\. The size is from/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Size \(/)).not.toBeInTheDocument();
+    expect(calls.some((call) => call.url === '/api/openswarm/lookup?q=7abd242bcc039e5fdb4d042d664bd35acf980820')).toBe(true);
+
+    // The quote is asked for with the hash alone: the server looks the size up itself.
+    fireEvent.change(screen.getByLabelText(/What it is/), { target: { value: 'A public dataset' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Show the price' }));
+    await screen.findByText('$1.01');
+    const asked = calls.find((call) => call.method === 'POST');
+    expect(asked?.body.magnet).toBe('7abd242bcc039e5fdb4d042d664bd35acf980820');
+    expect(asked?.body.sizeBytes).toBeUndefined();
+  });
+
+  it('does not look anything up for text that is neither a magnet nor a hash', async () => {
+    render(<HireSeeder />);
+    await screen.findByText('An unpaid one');
+    fireEvent.click(screen.getByLabelText('A magnet link or an infohash'));
+    fireEvent.change(screen.getByLabelText('Magnet link or infohash'), { target: { value: 'hello there' } });
+    // The size field is there at once, and nothing was asked of the server.
+    expect(screen.getByLabelText(/^Size \(/)).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(calls.some((call) => call.url.startsWith('/api/openswarm/lookup'))).toBe(false);
   });
 });

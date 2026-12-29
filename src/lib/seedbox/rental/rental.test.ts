@@ -320,6 +320,14 @@ describe('rental service', () => {
     });
   });
 
+  it('takes a bare infohash and sends torlink a magnet for it', async () => {
+    await fund('u1', 125);
+    const added = await svc.addTorrent('u1', HASH_A.toUpperCase());
+    expect(added.infohash).toBe(HASH_A);
+    expect(tl.downloads.has(HASH_A)).toBe(true);
+    await expect(svc.addTorrent('u1', 'not a hash')).rejects.toMatchObject({ status: 400, message: 'Paste a magnet link or an infohash' });
+  });
+
   it('requires the current terms before buying', async () => {
     await expect(svc.checkout('u1', { gb: 125 })).rejects.toMatchObject({ status: 403 });
     await expect(svc.acceptTerms('u1', 'old')).rejects.toBeInstanceOf(RentalError);

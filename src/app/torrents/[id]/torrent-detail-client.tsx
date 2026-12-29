@@ -15,6 +15,7 @@ import { SearchBar, type SearchFilters } from '@/components/search';
 import { ImageGalleryModal, MediaPlayerModal, PlaylistPlayerModal, SeedboxPlayerModal } from '@/components/media';
 import { CommentsSection, TorrentVoting } from '@/components/comments';
 import { SeedboxSendButton } from '@/components/torrents';
+import { CopyMagnetButton } from '@/components/torrents/copy-magnet-button';
 import { BroadcastWithNixampButton } from '@/components/nixamp/broadcast-button';
 import {
   ChevronRightIcon,
@@ -725,6 +726,7 @@ export default function TorrentDetailClient({ initialTorrent, initialFiles, torr
                     <DownloadIcon size={18} />
                     Download torrent
                   </a>
+                  <CopyMagnetButton magnetUri={torrent.magnetUri} />
                   {/* Push the torrent to a configured seedbox (operator-only) */}
                   <SeedboxSendButton
                     torrentId={torrentId}

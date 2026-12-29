@@ -15,7 +15,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getCurrentUser } from '@/lib/auth';
-import { isValidMagnet, type SeedboxTransport } from '@/lib/seedbox';
+import { type SeedboxTransport } from '@/lib/seedbox';
+import { toMagnet } from '@/lib/seedbox/magnet-input';
 import { sendToAccountSeedbox } from '@/lib/seedbox/dispatch';
 import { MAX_TORRENT_BYTES, magnetFor, readTorrent } from '@/lib/seedbox/torrent-file';
 import { withVaultErrors } from '@/lib/vault/route';
@@ -75,13 +76,17 @@ async function handlePOST(request: NextRequest): Promise<NextResponse> {
     magnet = magnetFor(summary);
     // The torrent's own name beats anything the form guessed from a filename.
     name = summary.name;
-  } else if (isValidMagnet(body.magnet)) {
-    magnet = body.magnet.trim();
   } else {
-    return NextResponse.json(
-      { error: 'Paste a magnet link, or choose a .torrent file' },
-      { status: 400 }
-    );
+    // A magnet link, or just the infohash: a hash is the torrent, and the magnet
+    // for it (with trackers) is built here (src/lib/seedbox/magnet-input.ts).
+    const pasted = toMagnet(body.magnet);
+    if (!pasted) {
+      return NextResponse.json(
+        { error: 'Paste a magnet link or an infohash, or choose a .torrent file' },
+        { status: 400 }
+      );
+    }
+    magnet = pasted;
   }
 
   // One box: the one this account already has the torrent on, else the one

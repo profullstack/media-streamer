@@ -12,7 +12,7 @@
  */
 import { NextRequest } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
-import { consentText, listMyRequests, postHire, quoteHire, readHireRequest, BASIS_WORDS } from '@/lib/openswarm/hire';
+import { BASIS_WORDS, consentText, knownTorrentFor, listMyRequests, postHire, quoteHire, readHireRequest } from '@/lib/openswarm/hire';
 import { houseBases } from '@/lib/openswarm/house/policy';
 import { body, failed, json } from '@/lib/openswarm/route-helpers';
 import { CLAIM_WINDOW_HOURS, MAX_OFFER_DAYS } from '@/lib/openswarm/service';
@@ -45,7 +45,9 @@ export async function POST(request: NextRequest) {
   if (!user) return json({ error: 'Authentication required' }, 401);
   try {
     const input = await body<Record<string, unknown>>(request);
-    if (input.quoteOnly) return json({ quote: quoteHire(readHireRequest(input)), consent: consentText() });
+    // The quote looks the torrent up the same way the real request will, so the
+    // price shown is for the size on record, not for a number typed in.
+    if (input.quoteOnly) return json({ quote: quoteHire(readHireRequest(input, await knownTorrentFor(input))), consent: consentText() });
 
     // Say which of the two it is: no vault yet, or a vault that is locked.
     if (!dataKeyFor(user.id)) {

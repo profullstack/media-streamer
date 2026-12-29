@@ -113,7 +113,7 @@ export function AddTorrent(): React.ReactElement {
       <div>
         <h2 className="text-lg font-semibold text-text-primary">Add a torrent</h2>
         <p className="mt-1 text-sm text-text-secondary">
-          Paste a magnet link, or upload a .torrent file. It goes straight to your seedbox and
+          Paste a magnet link or just the infohash, or upload a .torrent file. It goes straight to your seedbox and
           keeps seeding — nothing here has to be in the index first.
         </p>
       </div>
@@ -139,12 +139,12 @@ export function AddTorrent(): React.ReactElement {
 
       <label className="flex flex-col gap-2">
         <span className="flex items-center gap-2 text-sm font-medium text-text-primary">
-          <LinkIcon size={16} /> Magnet link
+          <LinkIcon size={16} /> Magnet link or infohash
         </span>
         <textarea
           value={magnet}
           onChange={(e) => setMagnet(e.target.value)}
-          placeholder="magnet:?xt=urn:btih:…"
+          placeholder="magnet:?xt=urn:btih:… or the 40 character hash on its own"
           rows={3}
           disabled={file != null}
           className={cn(
