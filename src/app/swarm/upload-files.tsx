@@ -13,6 +13,11 @@
  * the request's owner ever sees it: for anyone else the API answers 404 and
  * this renders nothing.
  *
+ * The same panel sends a member's own files to their own seedbox from the
+ * Seedboxes page (`own`, src/lib/seedbox/own-seed.ts): nothing is paid for
+ * there, the torrent seeds with no time limit, and `onSeeding` tells the page
+ * so it can move on to the member's next box.
+ *
  * An upload can stop at any point (a closed laptop, a dropped connection) and
  * carry on later: the seedbox says how much of each file it holds, and sending
  * starts from there. After a reload the files have to be picked again, because
@@ -72,10 +77,23 @@ function readAsBase64(file: File): Promise<string> {
 
 export function UploadFiles({
   offerId,
+  api: apiBase,
+  own = false,
+  finishBody,
+  onSeeding,
   initialFiles,
   autoStart = false,
 }: {
-  offerId: string;
+  /** A hired request's offer. Either this or `api`. */
+  offerId?: string;
+  /** Another upload API with the same three calls (view, files/<i>?offset=, finish). */
+  api?: string;
+  /** The member's own seedbox: no payment, no time limit, and every other box gets a copy. */
+  own?: boolean;
+  /** Sent as JSON with finish, for an API that keeps nothing and needs the .torrent again. */
+  finishBody?: unknown;
+  /** Called once, when the seedbox has checked every piece and is seeding. */
+  onSeeding?: () => void;
   /** Files already picked on this page (the ones the torrent was just made from). */
   initialFiles?: Picked[];
   /** Start sending as soon as the request is paid and every file is in hand. */
@@ -90,7 +108,8 @@ export function UploadFiles({
   const [error, setError] = useState<string | null>(null);
   const stop = useRef<AbortController | null>(null);
   const started = useRef(false);
-  const api = `/api/openswarm/uploads/${encodeURIComponent(offerId)}`;
+  const api = apiBase ?? `/api/openswarm/uploads/${encodeURIComponent(offerId ?? '')}`;
+  const told = useRef(false);
 
   const load = useCallback(async (): Promise<UploadView | null> => {
     try {
@@ -129,6 +148,14 @@ export function UploadFiles({
     const timer = setInterval(() => void load(), POLL_MS);
     return () => clearInterval(timer);
   }, [waiting, load]);
+
+  const seeding = view?.state === 'seeding';
+  useEffect(() => {
+    if (seeding && !told.current) {
+      told.current = true;
+      onSeeding?.();
+    }
+  }, [seeding, onSeeding]);
 
   useEffect(
     () => () => {
@@ -195,7 +222,11 @@ export function UploadFiles({
           setSent(done);
         }
       }
-      const finished = await fetch(`${api}/finish`, { method: 'POST', signal: control.signal });
+      const finished = await fetch(`${api}/finish`, {
+        method: 'POST',
+        signal: control.signal,
+        ...(finishBody === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(finishBody) }),
+      });
       const body = (await finished.json().catch(() => ({}))) as UploadView & { error?: string };
       if (!finished.ok) throw new Error(body.error ?? `The seedbox could not start seeding (${finished.status})`);
       setView(body);
@@ -209,7 +240,7 @@ export function UploadFiles({
       setSending(false);
       setSent(null);
     }
-  }, [api, have, load, match, view]);
+  }, [api, finishBody, have, load, match, view]);
 
   // Posted from local files with the tab left open: send as soon as it is paid.
   useEffect(() => {
@@ -250,7 +281,12 @@ export function UploadFiles({
         Your files
       </h2>
 
-      {view.state === 'seeding' ? (
+      {view.state === 'seeding' && own ? (
+        <p className="mt-1 text-text-secondary">
+          {view.where ?? 'Your seedbox'} has every file and is seeding this torrent with no time limit. Anyone with the magnet link can
+          fetch it.
+        </p>
+      ) : view.state === 'seeding' ? (
         <p className="mt-1 text-text-secondary">
           Our seedbox{view.where ? ` in ${view.where}` : ''} has every file and is seeding this torrent. Anyone with the magnet link can
           fetch it.
@@ -262,6 +298,11 @@ export function UploadFiles({
         </p>
       ) : view.blocked ? (
         <p className="mt-1 text-text-secondary">{view.blocked.text}</p>
+      ) : own ? (
+        <p className="mt-1 text-text-secondary">
+          Sending the files to {view.where ?? 'your seedbox'}. They go from this device a piece at a time, and an upload that stops
+          carries on where it left off.
+        </p>
       ) : (
         <p className="mt-1 text-text-secondary">
           Nobody else has this torrent yet if you made it yourself, so send the files to our seedbox

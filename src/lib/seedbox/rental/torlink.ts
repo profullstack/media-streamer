@@ -144,6 +144,13 @@ export type TorlinkAction = 'pause' | 'resume' | 'delete' | 'remove' | 'seed-tim
  * purpose: to torlink it means "never stop seeding this", which nothing here should ask
  * for by rounding a small number down.
  */
+/**
+ * The one way to ask for no limit: a caller says `forever`, by name. It is the owner's
+ * own torrent on the owner's own box (src/lib/seedbox/own-seed.ts), never a number that
+ * happened to round down.
+ */
+const SEED_FOREVER = 0;
+
 function seedTimeField(seconds: number | undefined): number | undefined {
   if (seconds === undefined || !Number.isFinite(seconds)) return undefined;
   return Math.max(1, Math.ceil(seconds));
@@ -245,13 +252,13 @@ export class TorlinkClient {
   async control(
     infohash: string,
     action: TorlinkAction,
-    options: { seedTimeSeconds?: number } = {}
+    options: { seedTimeSeconds?: number; forever?: boolean } = {}
   ): Promise<boolean> {
     const t = withTimeout(8000);
     try {
       const body: Record<string, unknown> = { id: infohash, action };
       // An empty string is how torlink is told to drop a torrent's own limit.
-      if (action === 'seed-time') body.seedTime = seedTimeField(options.seedTimeSeconds) ?? '';
+      if (action === 'seed-time') body.seedTime = options.forever ? SEED_FOREVER : (seedTimeField(options.seedTimeSeconds) ?? '');
       const res = await this.fetchImpl(`${this.conn.http.baseUrl}/control`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...buildAuthHeaders(this.conn.http) },
@@ -379,8 +386,11 @@ export class TorlinkClient {
   }
 
   /** Add the torrent over the uploaded files. `outcome` is `added`, or `duplicate` when the host had already finished it. */
-  async uploadFinish(infohash: string, options: { seedTimeSeconds?: number } = {}): Promise<UploadAnswer<{ outcome: string }>> {
-    const seedTime = seedTimeField(options.seedTimeSeconds);
+  async uploadFinish(
+    infohash: string,
+    options: { seedTimeSeconds?: number; forever?: boolean } = {}
+  ): Promise<UploadAnswer<{ outcome: string }>> {
+    const seedTime = options.forever ? SEED_FOREVER : seedTimeField(options.seedTimeSeconds);
     return this.uploadCall(
       `/upload/${infohash}/finish`,
       { method: 'POST', json: seedTime === undefined ? {} : { seedTime }, timeoutMs: 30000 },
