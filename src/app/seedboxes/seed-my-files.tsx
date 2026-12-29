@@ -7,10 +7,13 @@
  * from files on the device: it makes the torrent here in the browser
  * (src/lib/torrent-create), shows its magnet, and sends the files to the
  * member's own seedbox, which seeds them with no time limit. With more than
- * one box the files are sent to each in turn, so the torrent starts life with
- * as many seeders as the member has boxes. (Uploading once and letting the
- * other boxes copy it over BitTorrent was tried and did not work between our
- * own hosts: see src/lib/seedbox/own-seed.ts.)
+ * one box the files are uploaded once, and every other box copies them from
+ * the first, so the torrent starts life with as many seeders as the member has
+ * boxes without the upload being repeated (src/lib/seedbox/own-seed.ts).
+ *
+ * The page says at every step whether the torrent is seeding yet. It did not
+ * at first, and the person it was built for took an upload that was an eighth
+ * done for a torrent seeded on five boxes.
  *
  * Nothing is paid for: the boxes are the member's own. Paying somebody else's
  * box to hold a torrent is /swarm.
@@ -38,6 +41,16 @@ const primary =
 const secondary =
   'rounded-lg border border-border-default px-3 py-1.5 text-xs font-medium text-text-secondary hover:border-accent-primary disabled:opacity-50';
 
+const SEEDER_WORDS: Record<string, string> = {
+  seeding: 'seeding, no time limit',
+  fetching: 'copying it from your other box',
+  waiting: 'has the torrent, looking for the box with the files',
+  absent: 'does not have it',
+  unreachable: 'did not answer',
+};
+/** Stop watching the other boxes after this many looks: about ten minutes. */
+const SPREAD_LOOKS = 120;
+
 function size(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(bytes >= 10 * 1024 ** 3 ? 0 : 1)} GB`;
   if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(bytes >= 10 * 1024 ** 2 ? 0 : 1)} MB`;
@@ -61,10 +74,12 @@ export function SeedMyFiles(): React.ReactElement {
   const [name, setName] = useState('');
   const [made, setMade] = useState<CreatedTorrent | null>(null);
   const [hashing, setHashing] = useState<{ done: number; total: number } | null>(null);
-  // One run over the boxes: the torrent and files it was started with, and which box it is on.
+  // One run: the torrent and files it was started with, and the box taking the upload (`at`, with its API).
   const [run, setRun] = useState<{ torrent: string; files: Picked[]; at: number; api: string | null } | null>(null);
-  // Where each box stands in this run, by target id.
+  // Boxes that refused the upload in this run, with what each said.
   const [progress, setProgress] = useState<Record<string, { status: 'uploading' | 'seeding' | 'failed'; error?: string }>>({});
+  // Once the upload's box is seeding: what every box says about the torrent, the upload's own first.
+  const [seeders, setSeeders] = useState<{ label: string; status: string; progress: number; peers: number }[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const stop = useRef<AbortController | null>(null);
@@ -101,6 +116,7 @@ export function SeedMyFiles(): React.ReactElement {
     setMade(null);
     setRun(null);
     setProgress({});
+    setSeeders(null);
     setError(null);
   };
 
@@ -110,6 +126,7 @@ export function SeedMyFiles(): React.ReactElement {
     setMade(null);
     setRun(null);
     setProgress({});
+    setSeeders(null);
     setError(null);
     setHashing({ done: 0, total: selection.totalBytes });
     try {
@@ -177,19 +194,44 @@ export function SeedMyFiles(): React.ReactElement {
     if (!made) return;
     setError(null);
     setProgress({});
+    setSeeders(null);
     void startBox(toBase64(made.torrent), files, 0);
   };
 
-  /** The box the run is on finished, or is being skipped: on to the next. */
-  const advance = (status: 'seeding' | 'failed', why?: string): void => {
+  /** Give up on the box taking the upload and try the next one. */
+  const skip = (): void => {
     if (!run || run.at >= boxes.length) return;
     const box = boxes[run.at] as Target;
-    setProgress((current) => ({ ...current, [box.id]: { status, ...(why ? { error: why } : {}) } }));
+    setProgress((current) => ({ ...current, [box.id]: { status: 'failed', error: 'you skipped it' } }));
     void startBox(run.torrent, run.files, run.at + 1);
   };
 
-  const seedingOn = boxes.filter((box) => progress[box.id]?.status === 'seeding').length;
-  const finished = run !== null && run.at >= boxes.length;
+  // The upload's box is seeding and the others were handed the torrent: watch
+  // them catch up. A box that never finds the data is not asked about for ever.
+  const api = run?.api ?? null;
+  const watching = seeders !== null && seeders.some((seeder) => seeder.status === 'fetching' || seeder.status === 'waiting');
+  const looks = useRef(0);
+  const look = useCallback(async (): Promise<void> => {
+    if (!api) return;
+    try {
+      const res = await fetch(api, { cache: 'no-store' });
+      const body = (await res.json().catch(() => ({}))) as { seeders?: { label: string; status: string; progress: number; peers: number }[] };
+      if (res.ok && Array.isArray(body.seeders) && body.seeders.length > 0) setSeeders(body.seeders);
+    } catch {
+      // Asked again on the next turn.
+    }
+  }, [api]);
+  useEffect(() => {
+    if (!watching) return;
+    const timer = setInterval(() => {
+      if ((looks.current += 1) <= SPREAD_LOOKS) void look();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [watching, look]);
+
+  const uploadBox = run && run.at < boxes.length ? (boxes[run.at] as Target) : null;
+  const seedingOn = (seeders ?? []).filter((seeder) => seeder.status === 'seeding').length;
+  const nobodyTookIt = run !== null && run.at >= boxes.length;
 
   return (
     <section className="rounded-lg border border-border-subtle bg-bg-secondary p-4" aria-labelledby="seed-my-files">
@@ -213,7 +255,7 @@ export function SeedMyFiles(): React.ReactElement {
         <p className="mt-3 text-sm text-text-secondary">
           {boxes.length === 1 ? 'It will seed on ' : `It will seed on all ${boxes.length} of your boxes: `}
           <span className="text-text-primary">{boxes.map((box) => box.label).join(', ')}</span>.
-          {boxes.length > 1 ? ' The files are uploaded to each box in turn.' : ''}
+          {boxes.length > 1 ? ' You upload the files once; the other boxes copy them from the first.' : ''}
         </p>
       )}
 
@@ -259,6 +301,7 @@ export function SeedMyFiles(): React.ReactElement {
                   setMade(null);
                   setRun(null);
     setProgress({});
+    setSeeders(null);
                 }}
               />
             </div>
@@ -309,29 +352,50 @@ export function SeedMyFiles(): React.ReactElement {
 
       {run ? (
         <div className="mt-4 space-y-3">
-          <div>
-            <h3 className="text-sm font-medium text-text-primary">
-              {finished
-                ? `Seeding on ${seedingOn} of ${boxes.length} ${boxes.length === 1 ? 'box' : 'boxes'}, with no time limit`
-                : `Box ${Math.min(run.at + 1, boxes.length)} of ${boxes.length}`}
+          <div className="rounded-lg border border-border-subtle bg-bg-primary p-3">
+            <h3 className="text-sm font-semibold text-text-primary" role="status">
+              {seeders
+                ? `Seeding on ${seedingOn} of ${seeders.length} ${seeders.length === 1 ? 'box' : 'boxes'}, with no time limit`
+                : nobodyTookIt
+                  ? 'Not seeding: none of your boxes took the upload'
+                  : `Not seeding yet: uploading to ${uploadBox?.label ?? 'your seedbox'}`}
             </h3>
-            <ul className="mt-1 space-y-1 text-xs text-text-secondary">
-              {boxes.map((box) => {
-                const state = progress[box.id];
-                return (
-                  <li key={box.id}>
-                    <span className="text-text-primary">{box.label}</span>:{' '}
-                    {state?.status === 'seeding'
-                      ? 'seeding, no time limit'
-                      : state?.status === 'uploading'
-                        ? 'uploading now'
-                        : state?.status === 'failed'
-                          ? `skipped (${state.error ?? 'it refused'})`
-                          : 'waiting its turn'}
+            {seeders ? (
+              <ul className="mt-2 space-y-1 text-xs text-text-secondary">
+                {seeders.map((seeder, index) => (
+                  <li key={`${seeder.label}:${index}`}>
+                    <span className="text-text-primary">{seeder.label}</span>: {SEEDER_WORDS[seeder.status] ?? seeder.status}
+                    {seeder.status === 'fetching' ? ` (${Math.round(seeder.progress)} percent)` : ''}
+                    {seeder.status === 'seeding' ? `, ${seeder.peers} ${seeder.peers === 1 ? 'peer' : 'peers'} connected` : ''}
                   </li>
-                );
-              })}
-            </ul>
+                ))}
+              </ul>
+            ) : (
+              <>
+                <p className="mt-1 text-xs text-text-muted">
+                  Nobody can download this torrent until the upload below reaches 100 percent. Keep this tab open.
+                  {boxes.length > 1 ? ' Your other boxes copy it from this one as soon as it is done.' : ''}
+                </p>
+                <ul className="mt-2 space-y-1 text-xs text-text-secondary">
+                  {boxes.map((box) => {
+                    const state = progress[box.id];
+                    return (
+                      <li key={box.id}>
+                        <span className="text-text-primary">{box.label}</span>:{' '}
+                        {state?.status === 'failed'
+                          ? `would not take the upload (${state.error ?? 'it refused'})`
+                          : box.id === uploadBox?.id
+                            ? 'receiving your upload'
+                            : 'gets a copy when the upload is done'}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
+            {seeders && watching ? (
+              <p className="mt-2 text-xs text-text-muted">The other boxes are copying it from the first. This list updates by itself.</p>
+            ) : null}
           </div>
           {run.api ? (
             <>
@@ -342,11 +406,11 @@ export function SeedMyFiles(): React.ReactElement {
                 finishBody={{ torrent: run.torrent }}
                 initialFiles={run.files}
                 autoStart
-                onSeeding={() => advance('seeding')}
+                onSeeding={() => void look()}
               />
-              {boxes.length > 1 && run.at < boxes.length - 1 ? (
-                <button type="button" className={secondary} disabled={busy} onClick={() => advance('failed', 'you skipped it')}>
-                  Skip this box
+              {!seeders && boxes.length > 1 && run.at < boxes.length - 1 ? (
+                <button type="button" className={secondary} disabled={busy} onClick={skip}>
+                  Upload to a different box instead
                 </button>
               ) : null}
             </>

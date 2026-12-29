@@ -361,6 +361,49 @@ export class TorlinkClient {
     );
   }
 
+  /**
+   * POST /add with the .torrent itself instead of a magnet, so the host starts from the
+   * metadata and only has to find the data. `forever` gives the torrent a seed limit of
+   * zero, which torlink reads as "never stop". `duplicate` means the host already had it,
+   * in which case the limit was NOT applied (set it with `control`).
+   */
+  async addTorrent(
+    torrentBase64: string,
+    options: { seedTimeSeconds?: number; forever?: boolean } = {}
+  ): Promise<{ ok: boolean; message: string; duplicate?: boolean }> {
+    const seedTime = options.forever ? SEED_FOREVER : seedTimeField(options.seedTimeSeconds);
+    const answer = await this.uploadCall(
+      '/add',
+      { method: 'POST', json: seedTime === undefined ? { torrent: torrentBase64 } : { torrent: torrentBase64, seedTime }, timeoutMs: 20000 },
+      (body) => ({ outcome: typeof body.outcome === 'string' ? body.outcome : 'added' })
+    );
+    if (!answer.ok) return { ok: false, message: answer.status === 0 ? 'The seedbox could not be reached' : `The seedbox answered ${answer.status}` };
+    return { ok: true, message: 'added', duplicate: answer.value.outcome === 'duplicate' };
+  }
+
+  /**
+   * GET /network: the port the daemon takes peers on, and how many peers have connected IN
+   * since it started. Zero incoming on a box that has been seeding a while usually means a
+   * firewall in front of it: it can still serve peers it dials, but nobody can dial it.
+   */
+  async network(): Promise<{ online: boolean; peerPort: number | null; incoming: number } | null> {
+    const t = withTimeout(6000);
+    try {
+      const res = await this.fetchImpl(`${this.conn.http.baseUrl}/network`, { headers: buildAuthHeaders(this.conn.http), signal: t.signal, cache: 'no-store' });
+      if (!res.ok) return null;
+      const body = (await res.json()) as Record<string, unknown>;
+      return {
+        online: body.online !== false,
+        peerPort: typeof body.peerPort === 'number' ? body.peerPort : null,
+        incoming: typeof body.incoming === 'number' ? body.incoming : 0,
+      };
+    } catch {
+      return null;
+    } finally {
+      t.done();
+    }
+  }
+
   /** Where a registered upload stands; 404 when the host does not know the torrent (or is too old to). */
   async uploadStatus(infohash: string): Promise<UploadAnswer<UploadListing>> {
     return this.uploadCall(`/upload/${infohash}`, { method: 'GET', timeoutMs: 8000 }, (body) => toListing(body));

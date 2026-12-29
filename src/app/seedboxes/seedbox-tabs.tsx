@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils';
 import { DownloadIcon, MagnetIcon, PlusIcon, SettingsIcon, CreditCardIcon } from '@/components/ui/icons';
 import { AddTorrent } from './add-torrent';
 import { SeedMyFiles } from './seed-my-files';
+import { MyBoxes } from './my-boxes';
 import { SeedboxManager } from './seedbox-manager';
 import { TorlinkStatus } from './torlink-status';
 import { RentOut } from './rent-out';
@@ -91,7 +92,12 @@ export function SeedboxTabs(): React.ReactElement {
           </div>
         )}
         {tab === 'create' && <SeedMyFiles />}
-        {tab === 'status' && <TorlinkStatus />}
+        {tab === 'status' && (
+          <div className="space-y-6">
+            <MyBoxes />
+            <TorlinkStatus />
+          </div>
+        )}
         {tab === 'rent' && <RentOut />}
       </div>
     </div>

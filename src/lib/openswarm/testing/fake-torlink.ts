@@ -96,6 +96,8 @@ export class FakeHost {
   stuck = false;
   /** Bytes every seed reports as uploaded. */
   uploaded = 0;
+  /** Peers that connected in since the daemon started, as GET /network reports it. */
+  incoming = 0;
   /** Uploads registered with POST /upload, by infohash. */
   uploads = new Map<string, FakeUpload>();
   /** A daemon from before the upload API (older than 1.13.1): every /upload route is "not found". */
@@ -303,6 +305,10 @@ export class FakeHost {
         this.seeds.delete(id);
       }
       return Response.json({ ok: true, id, action });
+    }
+
+    if (method === 'GET' && pathname === '/network') {
+      return Response.json({ interface: null, address: null, online: true, peerPort: 51413, incoming: this.incoming });
     }
 
     if (method === 'GET' && pathname === '/downloads') {

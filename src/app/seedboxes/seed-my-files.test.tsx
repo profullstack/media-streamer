@@ -34,9 +34,16 @@ function view(overrides: Record<string, unknown> = {}): Record<string, unknown> 
   };
 }
 
+let finished: boolean;
+const seeders = [
+  { label: 'Vienna, AT (vienna-1)', status: 'seeding', progress: 100, peers: 0 },
+  { label: 'Home box', status: 'seeding', progress: 100, peers: 1 },
+];
+
 beforeEach(() => {
   calls = [];
   refusing = {};
+  finished = false;
   targets = {
     status: 200,
     body: {
@@ -60,8 +67,11 @@ beforeEach(() => {
         return Response.json({ targetId: target, api: `/api/seedbox/own-seed/${target}/${HASH}`, view: view() });
       }
       if (method === 'PUT') return Response.json({ ok: true, have: 300_000 });
-      if (url.endsWith('/finish')) return Response.json(view({ state: 'seeding', progress: 100 }));
-      return Response.json(view());
+      if (url.endsWith('/finish')) {
+        finished = true;
+        return Response.json(view({ state: 'seeding', progress: 100, seeders }));
+      }
+      return Response.json(finished ? view({ state: 'seeding', progress: 100, seeders }) : view());
     })
   );
 });
@@ -86,22 +96,45 @@ describe('SeedMyFiles', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Seed it on all 2 of my boxes' }));
     expect(await screen.findByText('Seeding on 2 of 2 boxes, with no time limit')).toBeTruthy();
 
-    // One upload per box, in turn, each asked for by name with the .torrent.
+    // ONE upload, to the first box; the other box is not sent the files.
     const opens = calls.filter((call) => call.method === 'POST' && call.url === '/api/seedbox/own-seed');
-    expect(opens.map((call) => (call.body as { target: string }).target)).toEqual([OWN, POOL]);
+    expect(opens.map((call) => (call.body as { target: string }).target)).toEqual([OWN]);
     const torrent = Buffer.from(String((opens[0]?.body as { torrent: string }).torrent), 'base64').toString('latin1');
     expect(torrent).toContain('4:name8:talk.mp3');
     expect(calls.filter((call) => call.method === 'PUT').map((call) => [call.url, call.body])).toEqual([
       [`/api/seedbox/own-seed/${OWN}/${HASH}/files/0?offset=0`, 'blob:300000'],
-      [`/api/seedbox/own-seed/${POOL}/${HASH}/files/0?offset=0`, 'blob:300000'],
     ]);
     // Finish carries the .torrent again: nothing about an upload is kept on our side.
     const finishes = calls.filter((call) => call.url.endsWith('/finish'));
-    expect(finishes).toHaveLength(2);
+    expect(finishes).toHaveLength(1);
     expect((finishes[0]?.body as { torrent: string }).torrent).toBe((opens[0]?.body as { torrent: string }).torrent);
   });
 
-  it('skips a box that refuses, says what it said, and carries on with the rest', async () => {
+  it('says plainly that nothing is seeding while the upload is still going', async () => {
+    // The box never finishes in this test: every chunk is refused as busy.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+        const url = String(input);
+        const method = init.method ?? 'GET';
+        if (url === '/api/seedbox/own-seed' && method === 'GET') return Response.json(targets.body);
+        if (url === '/api/seedbox/own-seed' && method === 'POST') return Response.json({ targetId: OWN, api: `/api/seedbox/own-seed/${OWN}/${HASH}`, view: view() });
+        if (method === 'PUT') return new Promise<Response>(() => undefined);
+        return Response.json(view());
+      })
+    );
+    render(<SeedMyFiles />);
+    await screen.findByText(/It will seed on all 2 of your boxes/);
+    fireEvent.change(screen.getByLabelText('Choose files'), { target: { files: [new File([new Uint8Array(300_000).fill(3)], 'talk.mp3')] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Make the torrent' }));
+    await screen.findByText(/^Infohash: [0-9a-f]{40}$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Seed it on all 2 of my boxes' }));
+    expect(await screen.findByText('Not seeding yet: uploading to Home box')).toBeTruthy();
+    expect(screen.getByText(/Nobody can download this torrent until the upload below reaches 100 percent/)).toBeTruthy();
+    expect(screen.getByText(/gets a copy when the upload is done/)).toBeTruthy();
+  });
+
+  it('moves the upload to the next box when the first refuses, and says what it said', async () => {
     refusing = { [OWN]: 'That seedbox did not answer. Try again in a minute.' };
     render(<SeedMyFiles />);
     await screen.findByText(/It will seed on all 2 of your boxes/);
@@ -109,8 +142,7 @@ describe('SeedMyFiles', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Make the torrent' }));
     await screen.findByText(/^Infohash: [0-9a-f]{40}$/);
     fireEvent.click(screen.getByRole('button', { name: 'Seed it on all 2 of my boxes' }));
-    expect(await screen.findByText('Seeding on 1 of 2 boxes, with no time limit')).toBeTruthy();
-    expect(screen.getByText(/skipped \(That seedbox did not answer/)).toBeTruthy();
+    expect(await screen.findByText('Seeding on 2 of 2 boxes, with no time limit')).toBeTruthy();
     expect(calls.filter((call) => call.method === 'PUT').map((call) => call.url)).toEqual([`/api/seedbox/own-seed/${POOL}/${HASH}/files/0?offset=0`]);
   });
 
