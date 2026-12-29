@@ -106,93 +106,82 @@ describe('whose boxes', () => {
   });
 });
 
-describe('an upload to my own box', () => {
-  it('uploads once, seeds with no time limit, and hands the torrent to every other box', async () => {
+describe('an upload to my own boxes', () => {
+  it('sends the files to each box in turn, and each seeds with no time limit', async () => {
     const w = world();
     const torrent = await song();
     const base64 = toBase64(torrent.torrent);
+    const targets = await w.service.targetsFor(ADMIN);
+    expect(targets.map((target) => target.label)).toEqual(['Home box', 'Rack box', 'Vienna, AT (vienna-1)']);
 
-    const opened = await w.service.open(ADMIN, base64);
-    expect(opened.targetId).toBe(`own-${BOX_A}`);
-    expect(opened.view).toMatchObject({ state: 'open', where: 'Home box', seeders: [], totalBytes: torrent.totalBytes });
-    expect(opened.view.magnet).toContain(`xt=urn:btih:${torrent.infoHash}`);
-    expect(opened.view.magnet).toContain('tr=http%3A%2F%2Ftracker.test%2Fannounce');
+    for (const [index, target] of targets.entries()) {
+      const opened = await w.service.open(ADMIN, base64, target.id);
+      expect(opened.targetId).toBe(target.id);
+      expect(opened.view).toMatchObject({ state: 'open', where: target.label, totalBytes: torrent.totalBytes });
+      expect(opened.view.magnet).toContain(`xt=urn:btih:${torrent.infoHash}`);
+      expect(opened.view.magnet).toContain('tr=http%3A%2F%2Ftracker.test%2Fannounce');
 
-    // Not before the files are there.
-    await expect(w.service.finish(ADMIN, opened.targetId, torrent.infoHash, base64)).rejects.toMatchObject({ status: 409 });
-    expect(w.beta.adds).toEqual([]);
-
-    await w.sendAll(ADMIN, opened.targetId, torrent.infoHash);
-    const done = await w.service.finish(ADMIN, opened.targetId, torrent.infoHash, base64);
-
-    // The box it was uploaded to: seeding, limit zero, which the daemon reads as never.
-    expect(done.state).toBe('seeding');
-    expect(w.alpha.finishes).toEqual([{ hash: torrent.infoHash, seedTime: 0 }]);
-    expect(w.alpha.seeds.get(torrent.infoHash)).toMatchObject({ status: 'seeding', seedTimeMs: 0 });
-    // Every other box, the pool included: handed the torrent itself, with the same limit.
-    for (const other of [w.beta, w.gamma]) {
-      expect(other.adds).toEqual([{ magnet: `magnet:?xt=urn:btih:${torrent.infoHash}`, seedTime: 0 }]);
-      expect(other.downloads.get(torrent.infoHash)?.seedTimeMs).toBe(0);
+      // Not before the files are there.
+      await expect(w.service.finish(ADMIN, target.id, torrent.infoHash, base64)).rejects.toMatchObject({ status: 409 });
+      await w.sendAll(ADMIN, target.id, torrent.infoHash);
+      const done = await w.service.finish(ADMIN, target.id, torrent.infoHash, base64);
+      expect(done.state).toBe('seeding');
+      // Seeding on this box and every one before it; the ones after do not have it yet.
+      expect(done.seeders.filter((seeder) => seeder.status === 'seeding')).toHaveLength(index + 1);
+      expect(done.seeders.filter((seeder) => seeder.status === 'absent')).toHaveLength(targets.length - index - 1);
     }
-    expect(done.seeders.map((seeder) => [seeder.label, seeder.status])).toEqual([
-      ['Home box', 'seeding'],
-      ['Rack box', 'fetching'],
-      ['Vienna, AT (vienna-1)', 'fetching'],
-    ]);
-    // The account's own list knows where it is.
-    expect(w.placed).toEqual([{ accountId: ADMIN, infohash: torrent.infoHash, seedboxId: BOX_A, name: 'my-album' }]);
 
-    // Three hours on, past the daemon's own two: still seeding.
-    w.alpha.reap(Date.now() + 3 * 3_600_000);
-    expect(w.alpha.seeds.get(torrent.infoHash)?.status).toBe('seeding');
-
-    // Once the others have copied it, the view says so.
-    w.beta.finish(torrent.infoHash, 'my-album', { '01.flac': 2 * MIB, 'art/cover.jpg': MIB / 2 });
-    const later = await w.service.view(ADMIN, opened.targetId, torrent.infoHash);
-    expect(later.seeders.map((seeder) => seeder.status)).toEqual(['seeding', 'seeding', 'fetching']);
+    // Every box, the pool's included: limit zero, which the daemon reads as never.
+    for (const host of [w.alpha, w.beta, w.gamma]) {
+      expect(host.finishes).toEqual([{ hash: torrent.infoHash, seedTime: 0 }]);
+      expect(host.seeds.get(torrent.infoHash)).toMatchObject({ status: 'seeding', seedTimeMs: 0 });
+      // No box was asked to fetch it from a swarm.
+      expect(host.adds).toEqual([]);
+      // Three hours on, past the daemon's own two: still seeding.
+      host.reap(Date.now() + 3 * 3_600_000);
+      expect(host.seeds.get(torrent.infoHash)?.status).toBe('seeding');
+    }
+    // The account's own list knows where its own boxes have it (the last one sent wins the single row).
+    expect(w.placed.map((row) => row.seedboxId)).toEqual([BOX_A, BOX_B]);
   });
 
-  it('gives a box that already had the torrent the same limit, and starts it again', async () => {
+  it('gives a box that already had the torrent the limit, and starts it again', async () => {
     const w = world();
     const torrent = await song();
     const base64 = toBase64(torrent.torrent);
-    // beta fetched it some other way a while ago and its two hours ran out.
-    w.beta.downloads.set(torrent.infoHash, { name: 'my-album', progress: 100, status: 'downloading' });
-    w.beta.finish(torrent.infoHash, 'my-album', { '01.flac': 2 * MIB, 'art/cover.jpg': MIB / 2 });
-    w.beta.daemonLimit(torrent.infoHash);
+    // alpha fetched it some other way a while ago and its two hours ran out.
+    await w.service.open(MEMBER, base64, `own-${BOX_A}`);
+    await w.sendAll(MEMBER, `own-${BOX_A}`, torrent.infoHash);
+    w.alpha.downloads.set(torrent.infoHash, { name: 'my-album', progress: 100, status: 'downloading' });
+    w.alpha.finish(torrent.infoHash, 'my-album', { '01.flac': 2 * MIB, 'art/cover.jpg': MIB / 2 });
+    w.alpha.daemonLimit(torrent.infoHash);
+    expect(w.alpha.seeds.get(torrent.infoHash)?.status).toBe('paused');
 
-    const opened = await w.service.open(MEMBER, base64);
-    await w.sendAll(MEMBER, opened.targetId, torrent.infoHash);
-    await w.service.finish(MEMBER, opened.targetId, torrent.infoHash, base64);
-    expect(w.beta.seeds.get(torrent.infoHash)).toMatchObject({ status: 'seeding', seedTimeMs: 0 });
-    expect(w.beta.controls.map((control) => [control.action, control.seedTime])).toEqual([
-      ['seed-time', 0],
-      ['start-seed', undefined],
-    ]);
+    const done = await w.service.finish(MEMBER, `own-${BOX_A}`, torrent.infoHash, base64);
+    expect(done.state).toBe('seeding');
+    expect(w.alpha.seeds.get(torrent.infoHash)).toMatchObject({ status: 'seeding', seedTimeMs: 0 });
   });
 
-  it('picks an upload back up on the box that has it, and skips a box that cannot take one', async () => {
+  it('picks an upload back up where the box says it is', async () => {
     const w = world();
     const torrent = await song();
-    const base64 = toBase64(torrent.torrent);
-    w.alpha.noUploads = true; // an older torlink
-    const opened = await w.service.open(MEMBER, base64);
-    expect(opened.targetId).toBe(`own-${BOX_B}`);
+    const opened = await w.service.open(MEMBER, toBase64(torrent.torrent), `own-${BOX_B}`);
     await w.service.putChunk(MEMBER, opened.targetId, torrent.infoHash, 0, 0, new ArrayBuffer(1000));
-
-    // The tab was closed. The same files give the same torrent, and it carries on where it was.
-    w.alpha.noUploads = false;
-    const again = await w.service.open(MEMBER, toBase64((await song()).torrent), `own-${BOX_A}`);
-    expect(again.targetId).toBe(`own-${BOX_B}`);
+    // The tab was closed. The same files give the same torrent, and the box says what it holds.
+    const again = await w.service.open(MEMBER, toBase64((await song()).torrent), `own-${BOX_B}`);
     expect(again.view.files[0]?.have).toBe(1000);
-    expect(w.alpha.uploads.size).toBe(0);
+    // With no box named, it is the account's first.
+    expect((await w.service.open(MEMBER, toBase64(torrent.torrent))).targetId).toBe(`own-${BOX_A}`);
   });
 
-  it('says what the box said when none of them takes it', async () => {
+  it('says what a box said when it cannot take the upload, and nothing about a box that is not yours', async () => {
     const w = world();
+    const base64 = toBase64((await song()).torrent);
     w.alpha.noUploads = true;
     w.beta.up = false;
-    await expect(w.service.open(MEMBER, toBase64((await song()).torrent))).rejects.toThrow(/1\.13\.1 or newer/);
+    await expect(w.service.open(MEMBER, base64, `own-${BOX_A}`)).rejects.toThrow(/1\.13\.1 or newer/);
+    await expect(w.service.open(MEMBER, base64, `own-${BOX_B}`)).rejects.toThrow(/did not answer/);
+    await expect(w.service.open(MEMBER, base64, `pool-${POOL}`)).rejects.toMatchObject({ status: 404 });
   });
 
   it('refuses what is not a torrent, another torrent at finish, and a chunk out of bounds', async () => {

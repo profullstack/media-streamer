@@ -1,9 +1,8 @@
 /**
  * @route POST /api/seedbox/own-seed/[target]/[infohash]/finish: every file is uploaded.
  *
- * The box seeds the torrent with no time limit, and every other box the
- * account may use is handed the .torrent (in the body, because nothing about
- * an upload is kept on our side) to copy it from the first.
+ * The box seeds the torrent with no time limit. The .torrent comes in the
+ * body again, because nothing about an upload is kept on our side.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';

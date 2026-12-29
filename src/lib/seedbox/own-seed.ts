@@ -16,11 +16,14 @@
  * and how long it seeds is theirs to say.
  *
  * Every box, not one (the same day: "let me seed it on all my nodes so it has
- * seeders"). The files are uploaded once, to one box. Every other box the
- * account may use is then handed the .torrent, also with no limit, and copies
- * the data from the first over BitTorrent like any other peer. The pool rule of
- * one copy per torrent is about what renters pay for; this is the owner asking
- * for copies.
+ * seeders"). The page uploads the files to each box in turn, and each checks
+ * them and seeds with no limit. The obvious shortcut, uploading once and
+ * handing the other boxes the .torrent to copy from the first over BitTorrent,
+ * was tried against our own pool on 2026-12-29 and did not work: four hosts
+ * listed each other as peers and sat at zero percent for four minutes, twice.
+ * Boxes that do not accept incoming peer connections cannot fetch from each
+ * other. An upload does not depend on that. The pool rule of one copy per
+ * torrent is about what renters pay for; this is the owner asking for copies.
  *
  * Whose boxes. A member's own connected seedboxes that have an HTTP API (the
  * upload needs torlink's, an SSH-only box cannot take one). An admin also gets
@@ -73,7 +76,6 @@ export interface OwnSeedTorlink {
   uploadStatus(infohash: string): Promise<UploadAnswer<UploadListing>>;
   uploadPut(infohash: string, index: number, offset: number, bytes: ArrayBuffer): Promise<UploadAnswer<{ have: number }>>;
   uploadFinish(infohash: string, options?: { forever?: boolean }): Promise<UploadAnswer<{ outcome: string }>>;
-  addTorrent(torrentBase64: string, options?: { forever?: boolean }): Promise<{ ok: boolean; message: string; duplicate?: boolean }>;
   control(infohash: string, action: 'seed-time' | 'start-seed', options?: { forever?: boolean }): Promise<boolean>;
 }
 
@@ -89,7 +91,7 @@ export interface OwnSeedDeps {
 /** One box and what it says about the torrent. */
 export interface Seeder {
   label: string;
-  /** `seeding`, `fetching` (copying it from another box), `waiting` (added, nothing yet), `absent` or `unreachable`. */
+  /** `seeding`, `fetching` (still checking or downloading), `waiting` (has it, not seeding), `absent` or `unreachable`. */
   status: 'seeding' | 'fetching' | 'waiting' | 'absent' | 'unreachable';
   /** 0 to 100. */
   progress: number;
@@ -196,35 +198,23 @@ export function createOwnSeedService(deps: OwnSeedDeps) {
   }
 
   /**
-   * Start, or pick back up, an upload of this torrent. The box is the one that
-   * already knows the upload, else the one asked for, else the first that
-   * takes it, the account's own boxes before the pool.
+   * Start, or pick back up, an upload of this torrent on ONE box: the one
+   * named. The page asks for each box in turn. Registering again on a box that
+   * already knows the upload answers with how much of each file it holds,
+   * which is how an upload is resumed.
    */
-  async function open(accountId: string, torrentBase64: unknown, wantedId?: string | null): Promise<{ targetId: string; view: OwnSeedView }> {
+  async function open(accountId: string, torrentBase64: unknown, targetId?: unknown): Promise<{ targetId: string; view: OwnSeedView }> {
     const torrent = readPosted(torrentBase64);
     const all = await targetsFor(accountId);
     if (all.length === 0) {
       throw new OwnSeedError('No seedbox with an HTTP API is connected to this account. Add one in Seedboxes, Setup.', 403);
     }
-
-    // Already under way somewhere: carry on there, wherever the caller pointed.
-    const known = await Promise.all(all.map(async (box) => ({ box, answer: await deps.torlink(box).uploadStatus(torrent.infohash) })));
-    const underway = known.find((entry) => entry.answer.ok);
-    const order = underway
-      ? [underway.box]
-      : [...all.filter((box) => box.id === wantedId), ...all.filter((box) => box.id !== wantedId)];
-
-    let said: string | null = null;
-    for (const box of order) {
-      const listing = await deps.torlink(box).uploadOpen(torrent.base64);
-      if (!listing.ok) {
-        said ??= refusal(listing);
-        continue;
-      }
-      const seeders = listing.value.state === 'open' ? [] : await seedersOf(torrent.infohash, box, all);
-      return { targetId: box.id, view: toView(listing.value, box, torrent.trackers, seeders) };
-    }
-    throw new OwnSeedError(said ?? 'None of your seedboxes took the upload.', 502);
+    const box = typeof targetId === 'string' ? all.find((candidate) => candidate.id === targetId) : all[0];
+    if (!box) throw new OwnSeedError('No such seedbox on this account', 404);
+    const listing = await deps.torlink(box).uploadOpen(torrent.base64);
+    if (!listing.ok) throw new OwnSeedError(refusal(listing), listing.status === 507 ? 507 : 502);
+    const seeders = listing.value.state === 'open' ? [] : await seedersOf(torrent.infohash, box, all);
+    return { targetId: box.id, view: toView(listing.value, box, torrent.trackers, seeders) };
   }
 
   /** Where the upload stands, and once it seeds, which other boxes have it. */
@@ -262,10 +252,9 @@ export function createOwnSeedService(deps: OwnSeedDeps) {
   }
 
   /**
-   * Every file is on the box: seed it there with no time limit, then hand the
-   * .torrent to every other box, also with no limit. A box that already had
-   * the torrent keeps it, gets the limit, and is started again if it had stopped.
-   * One box failing to take it does not undo the others; the view says which.
+   * Every file is on the box: seed it there with no time limit. A box that had
+   * already finished the torrent keeps it, gets the limit, and is started again
+   * if it had stopped.
    */
   async function finish(accountId: string, targetId: string, infohash: string, torrentBase64: unknown): Promise<OwnSeedView> {
     const { chosen, all } = await target(accountId, targetId);
@@ -291,19 +280,6 @@ export function createOwnSeedService(deps: OwnSeedDeps) {
           console.error('[seedbox] could not record where an uploaded torrent went', error instanceof Error ? error.message : error);
         });
     }
-
-    await Promise.all(
-      all
-        .filter((box) => box.id !== chosen.id)
-        .map(async (box) => {
-          const other = deps.torlink(box);
-          const sent = await other.addTorrent(torrent.base64, { forever: true });
-          if (sent.ok && sent.duplicate) {
-            await other.control(infohash, 'seed-time', { forever: true });
-            await other.control(infohash, 'start-seed');
-          }
-        })
-    );
 
     const listing = await client.uploadStatus(infohash);
     if (!listing.ok) throw new OwnSeedError(refusal(listing), 502);

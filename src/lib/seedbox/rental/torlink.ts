@@ -361,26 +361,6 @@ export class TorlinkClient {
     );
   }
 
-  /**
-   * POST /add with the .torrent itself instead of a magnet, so the host starts from the
-   * metadata and only has to find the data. `forever` gives the torrent a seed limit of
-   * zero, which torlink reads as "never stop". `duplicate` means the host already had it,
-   * in which case the limit was NOT applied (set it with `control`).
-   */
-  async addTorrent(
-    torrentBase64: string,
-    options: { seedTimeSeconds?: number; forever?: boolean } = {}
-  ): Promise<{ ok: boolean; message: string; duplicate?: boolean }> {
-    const seedTime = options.forever ? SEED_FOREVER : seedTimeField(options.seedTimeSeconds);
-    const answer = await this.uploadCall(
-      '/add',
-      { method: 'POST', json: seedTime === undefined ? { torrent: torrentBase64 } : { torrent: torrentBase64, seedTime }, timeoutMs: 20000 },
-      (body) => ({ outcome: typeof body.outcome === 'string' ? body.outcome : 'added' })
-    );
-    if (!answer.ok) return { ok: false, message: answer.status === 0 ? 'The seedbox could not be reached' : `The seedbox answered ${answer.status}` };
-    return { ok: true, message: 'added', duplicate: answer.value.outcome === 'duplicate' };
-  }
-
   /** Where a registered upload stands; 404 when the host does not know the torrent (or is too old to). */
   async uploadStatus(infohash: string): Promise<UploadAnswer<UploadListing>> {
     return this.uploadCall(`/upload/${infohash}`, { method: 'GET', timeoutMs: 8000 }, (body) => toListing(body));

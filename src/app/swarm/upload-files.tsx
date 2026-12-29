@@ -15,8 +15,8 @@
  *
  * The same panel sends a member's own files to their own seedbox from the
  * Seedboxes page (`own`, src/lib/seedbox/own-seed.ts): nothing is paid for
- * there, the torrent seeds with no time limit, and once it does the panel
- * lists every other box that was handed it and how far each has got.
+ * there, the torrent seeds with no time limit, and `onSeeding` tells the page
+ * so it can move on to the member's next box.
  *
  * An upload can stop at any point (a closed laptop, a dropped connection) and
  * carry on later: the seedbox says how much of each file it holds, and sending
@@ -48,19 +48,7 @@ interface UploadView {
   files: UploadFile[];
   where: string | null;
   chunkBytes: number;
-  /** Own seedboxes only: every box the torrent was handed to, the upload's own first. */
-  seeders?: { label: string; status: 'seeding' | 'fetching' | 'waiting' | 'absent' | 'unreachable'; progress: number; peers: number }[];
 }
-
-const SEEDER_WORDS: Record<string, string> = {
-  seeding: 'seeding',
-  fetching: 'copying it from your other box',
-  waiting: 'added, looking for the box that has it',
-  absent: 'does not have it',
-  unreachable: 'did not answer',
-};
-/** Stop asking after this many looks at the other boxes: about ten minutes. */
-const SPREAD_POLLS = 120;
 
 const POLL_MS = 5000;
 const RETRIES = 5;
@@ -92,6 +80,7 @@ export function UploadFiles({
   api: apiBase,
   own = false,
   finishBody,
+  onSeeding,
   initialFiles,
   autoStart = false,
 }: {
@@ -103,6 +92,8 @@ export function UploadFiles({
   own?: boolean;
   /** Sent as JSON with finish, for an API that keeps nothing and needs the .torrent again. */
   finishBody?: unknown;
+  /** Called once, when the seedbox has checked every piece and is seeding. */
+  onSeeding?: () => void;
   /** Files already picked on this page (the ones the torrent was just made from). */
   initialFiles?: Picked[];
   /** Start sending as soon as the request is paid and every file is in hand. */
@@ -118,7 +109,7 @@ export function UploadFiles({
   const stop = useRef<AbortController | null>(null);
   const started = useRef(false);
   const api = apiBase ?? `/api/openswarm/uploads/${encodeURIComponent(offerId ?? '')}`;
-  const looks = useRef(0);
+  const told = useRef(false);
 
   const load = useCallback(async (): Promise<UploadView | null> => {
     try {
@@ -148,21 +139,23 @@ export function UploadFiles({
   // Keep asking while something is about to change by itself: a payment settling,
   // a seedbox coming back, the seedbox checking the files. Not while sending,
   // which reads the seedbox's answer on every chunk.
-  // And, on one's own boxes, while the other boxes are still copying it.
-  const spreading = view?.state === 'seeding' && (view.seeders ?? []).some((seeder) => seeder.status === 'fetching' || seeder.status === 'waiting');
   const waiting =
     !sending &&
     view !== null &&
-    (view.state === 'checking' || spreading || (view.blocked != null && ['unpaid', 'no-host', 'host-quiet'].includes(view.blocked.code)));
+    (view.state === 'checking' || (view.blocked != null && ['unpaid', 'no-host', 'host-quiet'].includes(view.blocked.code)));
   useEffect(() => {
     if (!waiting) return;
-    const timer = setInterval(() => {
-      // A box that never finds the data is not asked about for ever.
-      if (spreading && (looks.current += 1) > SPREAD_POLLS) return;
-      void load();
-    }, POLL_MS);
+    const timer = setInterval(() => void load(), POLL_MS);
     return () => clearInterval(timer);
-  }, [waiting, spreading, load]);
+  }, [waiting, load]);
+
+  const seeding = view?.state === 'seeding';
+  useEffect(() => {
+    if (seeding && !told.current) {
+      told.current = true;
+      onSeeding?.();
+    }
+  }, [seeding, onSeeding]);
 
   useEffect(
     () => () => {
@@ -317,26 +310,6 @@ export function UploadFiles({
           where it left off.
         </p>
       )}
-
-      {view.state === 'seeding' && view.seeders && view.seeders.length > 1 ? (
-        <div className="mt-3">
-          <h3 className="font-medium text-text-primary">
-            Seeding on {view.seeders.filter((seeder) => seeder.status === 'seeding').length} of {view.seeders.length} boxes
-          </h3>
-          <ul className="mt-1 space-y-1 text-xs text-text-secondary">
-            {view.seeders.map((seeder, index) => (
-              <li key={`${seeder.label}:${index}`}>
-                <span className="text-text-primary">{seeder.label}</span>: {SEEDER_WORDS[seeder.status] ?? seeder.status}
-                {seeder.status === 'fetching' ? ` (${Math.round(seeder.progress)} percent)` : ''}
-                {seeder.status === 'seeding' ? `, ${seeder.peers} ${seeder.peers === 1 ? 'peer' : 'peers'} connected` : ''}
-              </li>
-            ))}
-          </ul>
-          <p className="mt-1 text-xs text-text-muted">
-            The other boxes copy the files from the first over BitTorrent, so they take a little while to find it and catch up.
-          </p>
-        </div>
-      ) : null}
 
       {view.blocked?.code === 'no-torrent' ? (
         <label className="mt-3 block text-xs font-medium text-text-muted">

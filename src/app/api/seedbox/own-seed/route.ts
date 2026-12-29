@@ -30,7 +30,7 @@ async function handlePOST(request: NextRequest): Promise<NextResponse> {
   if (!user) return json({ error: 'Authentication required' }, 401);
   try {
     const body = (await request.json().catch(() => ({}))) as { torrent?: unknown; target?: unknown };
-    const opened = await ownSeed().open(user.id, body.torrent, typeof body.target === 'string' ? body.target : null);
+    const opened = await ownSeed().open(user.id, body.torrent, body.target);
     return json({ ...opened, api: `/api/seedbox/own-seed/${opened.targetId}/${opened.view.infohash}` });
   } catch (error) {
     return refused(error);
