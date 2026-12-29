@@ -113,12 +113,21 @@ export interface HouseTorlink {
   add(magnet: string, options?: { seedTimeSeconds?: number }): Promise<{ ok: boolean; message: string; duplicate?: boolean }>;
   control(infohash: string, action: TorlinkAction, options?: { seedTimeSeconds?: number }): Promise<boolean>;
   tree(name: string): Promise<SizedTree | null>;
+  /** Delete what was uploaded for a torrent that was never added. True when nothing is left. */
+  uploadDiscard?(infohash: string): Promise<boolean>;
+}
+
+/** Where a member's own upload of a torrent went (../uploads/repository.ts). */
+export interface HouseUploads {
+  hostForInfohash(infohash: string): Promise<string | null>;
 }
 
 export interface HouseDeps {
   hub: HouseHub;
   pool: HousePool;
   repo: HouseRepo;
+  /** Uploads members made for their own requests. Without it no torrent is ever found by upload. */
+  uploads?: HouseUploads;
   /** A client for a host, or null when the host is inactive or not configured. */
   torlink: (host: RentalHost) => HouseTorlink | null;
   /** Does the host answer its /health right now? */
@@ -254,7 +263,13 @@ export function createHouseSeeder(deps: HouseDeps) {
 
   /**
    * Where a torrent goes: the live host that already holds it for a lease, else
-   * the one that holds it for a renter, else the live host whose turn it is.
+   * the one its requester uploaded the files to, else the one that holds it for
+   * a renter, else the live host whose turn it is.
+   *
+   * The upload comes before the turn for the reason it exists: a torrent a
+   * member made from their own files has no swarm, so the only copy in the
+   * world besides theirs is on the box they sent it to. Placed anywhere else,
+   * the lease would wait out its fetch grace at zero percent and fail.
    */
   async function chooseHost(infohash: string, live: RentalHost[]): Promise<RentalHost | null> {
     const byId = (id: string): RentalHost | undefined => live.find((host) => host.id === id);
@@ -262,6 +277,10 @@ export function createHouseSeeder(deps: HouseDeps) {
       const host = byId(row.hostId);
       if (host) return host;
     }
+    // A table that cannot be read must not stop a lease from being placed.
+    const uploadedTo = deps.uploads ? await deps.uploads.hostForInfohash(infohash).catch(() => null) : null;
+    const uploadHost = uploadedTo ? byId(uploadedTo) : undefined;
+    if (uploadHost) return uploadHost;
     for (const rented of await pool.listLiveTorrentsByInfohash(infohash)) {
       const host = rented.status === 'conflict' ? undefined : byId(rented.hostId);
       if (host) return host;
@@ -550,6 +569,10 @@ export function createHouseSeeder(deps: HouseDeps) {
       summary.deletesPending += 1;
       return;
     }
+    // Files a member started uploading and never finished are not in torlink's
+    // queue, so the delete above does not see them. Best effort: a host that
+    // predates uploads answers 404, which is "nothing of it here".
+    await client.uploadDiscard?.(row.infohash).catch(() => false);
     await repo.release(row.leaseId, `${reason}; the torrent was deleted`, at);
     summary.released += 1;
     summary.deleted += 1;

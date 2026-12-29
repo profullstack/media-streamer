@@ -33,6 +33,7 @@ const UNIQUES: Record<string, { cols: string[]; when?: (row: Row) => boolean }[]
   openswarm_notices: [{ cols: ['id'] }],
   openswarm_account_keys: [{ cols: ['account_id'] }, { cols: ['public_key'] }],
   openswarm_house_leases: [{ cols: ['lease_id'] }],
+  openswarm_uploads: [{ cols: ['offer_id'] }],
 };
 
 /** Column defaults the hub relies on (NOT NULL DEFAULT ... in the migrations). */
@@ -55,6 +56,7 @@ const DEFAULTS: Record<string, Row> = {
   openswarm_offers: { spent_usd: 0, fee_usd: 0, payment_id: null, paid_at: null },
   openswarm_leases: { earned_usd: 0, periods_proven: 0, periods_failed: 0, consecutive_failures: 0, last_proof_at: null },
   openswarm_house_leases: { measured_bytes: null, last_period: null, status: 'held', release_reason: null, released_at: null },
+  openswarm_uploads: { host_id: null, finished_at: null },
 };
 
 /** Foreign keys a select may embed through: table -> embedded table -> join columns. */
