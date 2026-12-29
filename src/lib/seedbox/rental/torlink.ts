@@ -37,6 +37,8 @@ export interface TorlinkTorrent {
   peers: number;
   speed: number;
   complete: boolean;
+  /** Bytes uploaded as the daemon counts them (since it last started), when it says. */
+  uploaded?: number;
   /**
    * A finished torrent's own seed limit in ms, when it has one (0 = never stop). Absent
    * means the daemon-wide default applies, which torlink does not report.
@@ -147,6 +149,7 @@ export class TorlinkClient {
           peers: typeof s.peers === 'number' ? s.peers : 0,
           speed: 0,
           complete: true,
+          ...(typeof s.uploaded === 'number' && s.uploaded >= 0 ? { uploaded: s.uploaded } : {}),
           ...(typeof s.seedTimeMs === 'number'
             ? { seedTimeMs: s.seedTimeMs, seedUntil: typeof s.seedUntil === 'number' ? s.seedUntil : null }
             : {}),

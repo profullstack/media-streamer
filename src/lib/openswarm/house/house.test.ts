@@ -385,6 +385,43 @@ describe('seeding as soon as it is paid for', () => {
     expect(Date.parse(lease.endsAt)).toBe(T0 + 30 * 24 * HOUR);
   });
 
+  it('keeps what each pass reads from the host, so the offer page can say what the seedbox is doing', async () => {
+    const w = world();
+    const offerId = await request(w);
+    await w.pay(offerId);
+
+    // The pass that places it reads the host once the torrent is sent: downloading, never "missing".
+    await w.seeder.tick();
+    const [lease] = await w.leases();
+    expect((await w.held(lease.id))?.seen).toMatchObject({ status: 'downloading', peers: 3, uploadedBytes: null, at: new Date().toISOString() });
+
+    // Each later pass replaces the reading with its own, under its own time.
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    await w.seeder.tick();
+    expect((await w.held(lease.id))?.seen).toMatchObject({ status: 'downloading', at: new Date().toISOString() });
+
+    // Finished and seeding: state, peers and what the daemon says it has uploaded.
+    w.alpha.finish(HASH, 'dataset', 2 * GIB);
+    w.alpha.uploaded = 4096;
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    await w.seeder.tick();
+    const seeding = (await w.held(lease.id))?.seen;
+    expect(seeding).toMatchObject({ status: 'seeding', peers: 2, progress: 100, uploadedBytes: 4096, at: new Date().toISOString() });
+
+    // The host stops answering: the last reading and its time stay, which is how the page shows a quiet host.
+    w.alpha.up = false;
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    await w.seeder.tick();
+    expect((await w.held(lease.id))?.seen).toEqual(seeding);
+
+    // Back up, but the torrent is gone from it: that is kept too.
+    w.alpha.up = true;
+    w.alpha.seeds.delete(HASH);
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    await w.seeder.tick();
+    expect((await w.held(lease.id))?.seen).toMatchObject({ status: 'missing', peers: 0, at: new Date().toISOString() });
+  });
+
   it('still waits out the window for a claim that is only the requester\'s word, when the house is told to take those', async () => {
     const w = world();
     w.env.OPENSWARM_HOUSE_BASES = 'own,open-license,public-domain';

@@ -30,6 +30,20 @@ export interface HouseLease {
   status: 'held' | 'released';
   releaseReason: string | null;
   createdAt: string;
+  /** What the host last reported for this torrent, and when it was read. Null until a pass reads it. */
+  seen: HostReading | null;
+}
+
+/** One reading of a lease's torrent on its host, taken by a house pass. */
+export interface HostReading {
+  /** The daemon's word for it (seeding, downloading, paused, ...), or `missing` when the host no longer lists it. */
+  status: string;
+  peers: number;
+  /** 0 to 100. */
+  progress: number;
+  /** Bytes uploaded as the daemon counts them (since it last started), or null when it does not say. */
+  uploadedBytes: number | null;
+  at: string;
 }
 
 export interface HouseRepo {
@@ -42,6 +56,10 @@ export interface HouseRepo {
   listHeldByInfohash(infohash: string): Promise<HouseLease[]>;
   place(row: { leaseId: string; offerId: string; hostId: string; infohash: string; seedTimeSeconds: number }): Promise<HouseLease>;
   update(leaseId: string, patch: { measuredBytes?: number; lastPeriod?: number; seedTimeSeconds?: number }): Promise<void>;
+  /** Keep what a pass just read from the host. Never changes what a verdict is based on. */
+  recordSeen(leaseId: string, reading: HostReading): Promise<void>;
+  /** Every row for an offer, held or released, oldest first: what the offer's page reads. */
+  listByOffer(offerId: string): Promise<HouseLease[]>;
   release(leaseId: string, reason: string, at: Date): Promise<void>;
 }
 
@@ -61,6 +79,16 @@ function toLease(row: Record<string, unknown>): HouseLease {
     status: row.status === 'released' ? 'released' : 'held',
     releaseReason: (row.release_reason as string | null) ?? null,
     createdAt: String(row.created_at),
+    seen:
+      row.seen_at == null
+        ? null
+        : {
+            status: String(row.seen_status ?? 'unknown'),
+            peers: Number(row.seen_peers ?? 0),
+            progress: Number(row.seen_progress ?? 0),
+            uploadedBytes: row.seen_uploaded == null ? null : Number(row.seen_uploaded),
+            at: String(row.seen_at),
+          },
   };
 }
 
@@ -116,6 +144,26 @@ export const supabaseHouseRepo: HouseRepo = {
     if (patch.lastPeriod !== undefined) update.last_period = patch.lastPeriod;
     if (patch.seedTimeSeconds !== undefined) update.seed_time_seconds = Math.max(1, Math.ceil(patch.seedTimeSeconds));
     must(await db().from(TABLE).update(update).eq('lease_id', leaseId));
+  },
+
+  async recordSeen(leaseId, reading) {
+    must(
+      await db()
+        .from(TABLE)
+        .update({
+          seen_status: reading.status.slice(0, 40),
+          seen_peers: Math.max(0, Math.round(reading.peers)),
+          seen_progress: Math.max(0, Math.min(100, reading.progress)),
+          seen_uploaded: reading.uploadedBytes == null ? null : Math.max(0, Math.round(reading.uploadedBytes)),
+          seen_at: reading.at,
+        })
+        .eq('lease_id', leaseId)
+    );
+  },
+
+  async listByOffer(offerId) {
+    const rows = must(await db().from(TABLE).select('*').eq('offer_id', offerId).order('created_at', { ascending: true }));
+    return ((rows ?? []) as Record<string, unknown>[]).map(toLease);
   },
 
   async release(leaseId, reason, at) {

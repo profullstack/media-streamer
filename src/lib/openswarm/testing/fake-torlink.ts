@@ -34,6 +34,8 @@ export class FakeHost {
   legacy = false;
   /** `start-seed` is acknowledged but the torrent does not start (a broken copy). */
   stuck = false;
+  /** Bytes every seed reports as uploaded. */
+  uploaded = 0;
 
   constructor(readonly name: string) {}
 
@@ -127,7 +129,7 @@ export class FakeHost {
           name: s.name,
           status: s.status,
           peers: 2,
-          uploaded: 0,
+          uploaded: this.uploaded,
           ...(s.seedTimeMs !== undefined ? { seedTimeMs: s.seedTimeMs, seedUntil: s.seedTimeMs > 0 ? s.completedAt + s.seedTimeMs : null } : {}),
         })),
       });

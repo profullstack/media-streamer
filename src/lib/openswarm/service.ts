@@ -909,6 +909,39 @@ export async function getLease(id: string): Promise<Lease | null> {
   return data ? toLease(data) : null;
 }
 
+/** Every lease ever taken on an offer, oldest first: what the offer's page counts. */
+export async function listLeasesForOffer(offerId: string): Promise<Lease[]> {
+  const { data } = await db().from('openswarm_leases').select('*').eq('offer_id', offerId).order('created_at', { ascending: true });
+  return (data ?? []).map((row) => toLease(row as Record<string, unknown>));
+}
+
+/** One period's verdict on a lease, as the offer's page shows it. */
+export interface ProofRow {
+  leaseId: string;
+  period: number;
+  passed: boolean;
+  detail: string | null;
+  at: string;
+}
+
+/** The newest verdicts on these leases, newest first. */
+export async function listProofsForLeases(leaseIds: string[], limit = 20): Promise<ProofRow[]> {
+  if (!leaseIds.length) return [];
+  const { data } = await db()
+    .from('openswarm_proofs')
+    .select('lease_id, period, passed, detail, created_at')
+    .in('lease_id', leaseIds)
+    .order('created_at', { ascending: false })
+    .limit(Math.min(100, Math.max(1, limit)));
+  return (data ?? []).map((row) => ({
+    leaseId: String(row.lease_id),
+    period: Number(row.period),
+    passed: row.passed === true,
+    detail: typeof row.detail === 'string' ? row.detail : null,
+    at: String(row.created_at),
+  }));
+}
+
 export async function listLeasesFor(seederKey: string): Promise<Lease[]> {
   const { data } = await db().from('openswarm_leases').select('*').eq('seeder_key', seederKey).order('created_at', { ascending: false });
   return (data ?? []).map((row) => toLease(row as Record<string, unknown>));
