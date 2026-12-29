@@ -17,6 +17,11 @@ import { withVaultErrors } from '@/lib/vault/route';
 
 export const dynamic = 'force-dynamic';
 
+// Both probes run at once and each gives up at this, so the button always has an
+// answer inside the page's own wait. In series at 8s each a box with both ports
+// filtered took 16s to say so, which reads as a button that does nothing.
+const PROBE_TIMEOUT_MS = 6000;
+
 interface Probe {
   url: string;
   reachable: boolean;
@@ -37,7 +42,7 @@ async function probe(
   init: RequestInit
 ): Promise<Omit<Probe, 'url'>> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
   try {
     const res = await fetch(url, { ...init, signal: controller.signal, cache: 'no-store' });
     return { ...classify(res.status), status: res.status };
@@ -63,15 +68,15 @@ async function handleGET(request: NextRequest): Promise<NextResponse> {
   }
 
   const config = await loadSeedboxForRequest(user.id, new URL(request.url).searchParams.get('id'));
-  const result: { http?: Probe; files?: Probe } = {};
 
   // Send path: POST the add endpoint with the token but an EMPTY magnet — the
   // daemon rejects the body (400) if the token is good, or 401 if it isn't.
   // No torrent is added.
-  if (config?.http) {
+  const probeHttp = async (): Promise<Probe | undefined> => {
+    if (!config?.http) return undefined;
     const http = config.http;
     const url = `${http.baseUrl}${http.addPath.startsWith('/') ? '' : '/'}${http.addPath}`;
-    result.http = {
+    return {
       url,
       ...(await probe(url, {
         method: 'POST',
@@ -83,17 +88,20 @@ async function handleGET(request: NextRequest): Promise<NextResponse> {
         body: JSON.stringify({ [http.magnetField]: '' }),
       })),
     };
-  }
+  };
 
   // Play path: GET the file-server root with the configured auth.
-  if (config?.files) {
+  const probeFiles = async (): Promise<Probe | undefined> => {
+    if (!config?.files) return undefined;
     const files = config.files;
     const url = `${files.baseUrl.replace(/\/+$/, '')}/`;
-    result.files = {
-      url,
-      ...(await probe(url, { method: 'GET', headers: filesAuthHeaders(files) })),
-    };
-  }
+    return { url, ...(await probe(url, { method: 'GET', headers: filesAuthHeaders(files) })) };
+  };
+
+  const [http, files] = await Promise.all([probeHttp(), probeFiles()]);
+  const result: { http?: Probe; files?: Probe } = {};
+  if (http) result.http = http;
+  if (files) result.files = files;
 
   return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } });
 }

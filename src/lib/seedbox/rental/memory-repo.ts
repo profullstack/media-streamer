@@ -122,6 +122,12 @@ export class MemoryRentalRepo implements RentalRepo {
   async listTorrentsForUser(userId: string) {
     return [...this.torrents.values()].filter((t) => t.userId === userId && t.status !== 'removed').map((t) => ({ ...t }));
   }
+  async listLiveTorrentsByInfohash(infohash: string) {
+    return [...this.torrents.values()]
+      .filter((t) => t.infohash === infohash && t.status !== 'removed')
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((t) => ({ ...t }));
+  }
   async listLiveTorrents(hostId: string) {
     return [...this.torrents.values()]
       .filter((t) => t.hostId === hostId && t.status !== 'removed')

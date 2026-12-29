@@ -2,19 +2,21 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getCurrentUser } from '@/lib/auth';
 import {
+  availableTransports,
   getSeedboxAccess,
-  hasSeedbox,
   isValidMagnet,
-  loadAccountSeedboxConfig,
-  sendTorrentToSeedbox,
+  loadAllSeedboxes,
   type SeedboxTransport,
 } from '@/lib/seedbox';
+import { sendToAccountSeedbox } from '@/lib/seedbox/dispatch';
 import { withVaultErrors } from '@/lib/vault/route';
 
 interface SendToSeedboxBody {
   magnet?: unknown;
   name?: unknown;
   transport?: unknown;
+  /** The box to use, when the account has several and the owner picked one. */
+  seedboxId?: unknown;
 }
 
 function isTransport(value: unknown): value is SeedboxTransport {
@@ -29,7 +31,10 @@ function isTransport(value: unknown): value is SeedboxTransport {
  */
 async function handleGET(): Promise<NextResponse> {
   const user = await getCurrentUser();
-  const config = user ? await loadAccountSeedboxConfig(user.id) : null;
+  // Any box that can take a send counts, not just the default: with two boxes
+  // and a play-only default, the button used to stay hidden.
+  const boxes = user ? await loadAllSeedboxes(user.id) : [];
+  const config = (boxes.find((b) => availableTransports(b.config).length > 0) ?? boxes[0])?.config ?? null;
   const access = await getSeedboxAccess(config);
   return NextResponse.json(access, { status: 200 });
 }
@@ -44,14 +49,6 @@ async function handlePOST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
   }
 
-  const config = await loadAccountSeedboxConfig(user.id);
-  if (!hasSeedbox(config)) {
-    return NextResponse.json(
-      { error: 'No seedbox is connected. Add one in Settings → Seedbox.' },
-      { status: 403 }
-    );
-  }
-
   const body = (await request.json().catch(() => ({}))) as SendToSeedboxBody;
   if (!isValidMagnet(body.magnet)) {
     return NextResponse.json({ error: 'A valid magnet link is required' }, { status: 400 });
@@ -59,13 +56,12 @@ async function handlePOST(request: NextRequest): Promise<NextResponse> {
 
   const transport = isTransport(body.transport) ? body.transport : undefined;
   const name = typeof body.name === 'string' ? body.name : '';
+  const seedboxId = typeof body.seedboxId === 'string' && body.seedboxId ? body.seedboxId : null;
 
-  const result = await sendTorrentToSeedbox(body.magnet.trim(), name, transport, config);
-  if (!result.ok) {
-    return NextResponse.json({ error: result.message, transport: result.transport }, { status: 502 });
-  }
-
-  return NextResponse.json({ success: true, transport: result.transport, message: result.message }, { status: 200 });
+  // One box: where the account already has this torrent, else the one named,
+  // else any of the account's boxes at random (src/lib/seedbox/dispatch.ts).
+  const sent = await sendToAccountSeedbox({ accountId: user.id, magnet: body.magnet.trim(), name, transport, seedboxId });
+  return NextResponse.json(sent.body, { status: sent.status });
 }
 
 export const GET = withVaultErrors(handleGET);

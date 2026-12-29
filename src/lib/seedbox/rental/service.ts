@@ -20,6 +20,7 @@ import { isValidMagnet } from '@/lib/seedbox';
 import { safePathSegments } from '@/lib/seedbox/files';
 import { parseMagnet } from '@/lib/seedbox/shares/magnet';
 import { connectHost, processEnv, toPublicHost, type EnvReader, type PublicRentalHost, type RentalHost } from './hosts';
+import { createHealthProbe, type HealthProbe } from './health';
 import { GB_PACKS, canAddTorrent, isGbPack, packPriceUsd, remainingGb } from './pricing';
 import { supabaseRentalRepo, type RentalRepo, type RentalTorrent } from './repository';
 import { RENTAL_TERMS_VERSION } from './terms';
@@ -52,6 +53,10 @@ export interface RentalDeps {
   env: EnvReader;
   fetchImpl: typeof fetch;
   createPayment: CreatePayment;
+  /** Liveness of a host's add-API (./health.ts). Defaults to a cached /health probe. */
+  isUp?: HealthProbe;
+  /** 0 <= n < 1, for choosing among equal hosts. Defaults to Math.random. */
+  random?: () => number;
 }
 
 export interface RentalOverview {
@@ -86,11 +91,56 @@ function appBaseUrl(): string {
 export function createRentalService(deps: RentalDeps) {
   const { repo, env } = deps;
 
+  const isUp: HealthProbe = deps.isUp ?? createHealthProbe(deps.fetchImpl);
+
+  /** Configured AND answering. A host that is down is not capacity. */
+  async function hostUp(host: RentalHost): Promise<boolean> {
+    const conn = connectHost(host, env);
+    return conn ? isUp(conn.http.baseUrl) : false;
+  }
+
+  /** Hosts that are configured and answering, in listing order. */
+  async function liveHosts(hosts: RentalHost[]): Promise<RentalHost[]> {
+    const up = await Promise.all(hosts.map((h) => hostUp(h)));
+    return hosts.filter((_, i) => up[i]);
+  }
+
+  const random = deps.random ?? Math.random;
+
+  /** Any one of them: every host is the same product at the same price. */
+  function anyOf<T>(items: T[]): T | null {
+    if (items.length === 0) return null;
+    return items[Math.min(items.length - 1, Math.floor(random() * items.length))] ?? null;
+  }
+
   async function pickHost(hostId?: string | null): Promise<RentalHost | null> {
-    const hosts = await repo.listHosts();
-    const usable = hosts.filter((h) => connectHost(h, env));
+    const usable = await liveHosts(await repo.listHosts());
     if (hostId) return usable.find((h) => h.id === hostId) ?? null;
-    return usable[0] ?? null;
+    return anyOf(usable);
+  }
+
+  /**
+   * Where a torrent goes. One physical copy per torrent, and no redundancy:
+   *  - the renter already has it somewhere: that host, so their list never holds
+   *    the same torrent twice;
+   *  - another renter has it: that host, so both list entries are the one copy
+   *    torlink already holds for the infohash (nothing is downloaded again);
+   *  - nobody has it: any live host, chosen at random so the load spreads.
+   */
+  async function hostForTorrent(userId: string, infohash: string): Promise<RentalHost | null> {
+    const usable = await liveHosts(await repo.listHosts());
+    const held = (await repo.listLiveTorrentsByInfohash(infohash)).filter((t) => t.status !== 'conflict');
+    const byId = (id: string): RentalHost | undefined => usable.find((h) => h.id === id);
+    const mine = held.find((t) => t.userId === userId && byId(t.hostId));
+    if (mine) return byId(mine.hostId) ?? null;
+    const theirs = held.find((t) => byId(t.hostId));
+    if (theirs) return byId(theirs.hostId) ?? null;
+    return anyOf(usable);
+  }
+
+  async function toPublic(hosts: RentalHost[]): Promise<PublicRentalHost[]> {
+    const up = await Promise.all(hosts.map((h) => hostUp(h)));
+    return hosts.map((h, i) => ({ ...toPublicHost(h, env), available: up[i] === true }));
   }
 
   function client(host: RentalHost): TorlinkClient | null {
@@ -110,8 +160,8 @@ export function createRentalService(deps: RentalDeps) {
       repo.getBalance(userId),
       repo.getTermsAcceptedAt(userId, RENTAL_TERMS_VERSION),
     ]);
-    const publicHosts = hosts.map((h) => toPublicHost(h, env));
-    const first = hosts.find((h) => connectHost(h, env)) ?? hosts[0] ?? null;
+    const publicHosts = await toPublic(hosts);
+    const first = (await liveHosts(hosts))[0] ?? hosts.find((h) => connectHost(h, env)) ?? hosts[0] ?? null;
     const rate = first?.priceUsdPerGb ?? null;
     return {
       hosts: publicHosts,
@@ -194,7 +244,7 @@ export function createRentalService(deps: RentalDeps) {
     if (!isValidMagnet(magnetInput)) throw new RentalError('Paste a magnet link', 400);
     const parsed = parseMagnet(magnetInput);
     if (!parsed) throw new RentalError('Could not read the infohash from that magnet link', 400);
-    const host = await pickHost();
+    const host = await hostForTorrent(userId, parsed.infohash);
     const torlink = host ? client(host) : null;
     if (!host || !torlink) throw new RentalError('No seedbox capacity is open right now', 503);
     const sent = await torlink.add(torlinkMagnet(magnetInput, parsed.infohash));
@@ -397,7 +447,7 @@ export function createRentalService(deps: RentalDeps) {
   }
 
   async function publicHosts(): Promise<PublicRentalHost[]> {
-    return (await repo.listHosts()).map((h) => toPublicHost(h, env));
+    return toPublic(await repo.listHosts());
   }
 
   return {

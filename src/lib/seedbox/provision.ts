@@ -379,13 +379,22 @@ stop_torlink(){
   # \`sudo ... torlink-install.sh\` and a saved script all carry "torlink" in their
   # command line, and a bare \`pkill -f\` killed them mid-install (2026-12-02: the
   # c0mpute plugin never finished, so it was never recorded as installed).
-  local ANC=" $$ " UP=$$ PID
+  local ANC=" $$ " UP=$$ PID PP
   while [ -n "\${UP:-}" ] && [ "\${UP:-0}" -gt 1 ] 2>/dev/null; do
     UP=$(ps -o ppid= -p "$UP" 2>/dev/null | tr -d ' ')
     [ -n "$UP" ] && ANC="$ANC$UP "
   done
   for PID in $(pgrep -f 'torli?nk' 2>/dev/null); do
     case "$ANC" in *" $PID "*) continue ;; esac
+    # Nor a subshell of that chain. The wrapper reads this script's output in a
+    # pipeline stage, which is the saved script forked: not an ancestor, but with
+    # the saved script's command line. Saved as anything-torlink.sh it was
+    # killed here, and the install died at this step on every box (2026-12-28).
+    # A fork has its parent's command line; a real daemon never does.
+    PP=$(ps -o ppid= -p "$PID" 2>/dev/null | tr -d ' ')
+    case "$ANC" in
+      *" $PP "*) [ "$(ps -o args= -p "$PID" 2>/dev/null)" = "$(ps -o args= -p "$PP" 2>/dev/null)" ] && continue ;;
+    esac
     kill "$PID" 2>/dev/null || sudo -n kill "$PID" 2>/dev/null || true
   done
 }
@@ -685,6 +694,34 @@ export PATH="$UNIT_PATH"
 # \\$(id -u) is evaluated when the watchdog RUNS, not when this heredoc is written.
 export XDG_RUNTIME_DIR="/run/user/\\$(id -u)"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/\\$(id -u)/bus"
+# Where the units are installed, systemd owns both ports and this script only ever
+# works through it. A bare daemon (the fallback at the bottom, from a run where
+# systemd was briefly unreachable) used to keep the port for good: /health
+# answered, so every later run exited on the next line, while the enabled unit
+# crash-looped against EADDRINUSE. One box did that 104,561 times over eight
+# days before anyone looked (2026-12-28). So: find whoever holds the port, and if
+# it is a torlnk that is not the unit's own process, stop it and start the unit.
+SUPERVISED=0
+squatter() {
+  command -v ss >/dev/null 2>&1 || return 0
+  holder=\\$(ss -ltnpH "sport = :\\$1" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)
+  [ -n "\\$holder" ] || return 0
+  main=\\$(systemctl --user show -p MainPID --value "\\$2" 2>/dev/null)
+  [ "\\$holder" = "\\$main" ] && return 0
+  # Only ever a torlnk: never some other program that happens to hold the port.
+  ps -o args= -p "\\$holder" 2>/dev/null | grep -q 'torlnk' || return 0
+  echo "\\$(date -Is) pid \\$holder holds port \\$1 outside \\$2: stopping it so systemd can bind" >> "$HOME/.torlnk-watchdog.log"
+  kill "\\$holder" 2>/dev/null || true
+  sleep 2
+  systemctl --user reset-failed "\\$2" >/dev/null 2>&1 || true
+  systemctl --user restart "\\$2" >/dev/null 2>&1 || true
+  sleep 6
+}
+if systemctl --user cat torlink-serve.service >/dev/null 2>&1; then
+  SUPERVISED=1
+  squatter "$SERVE_PORT" torlink-serve.service
+  squatter "$FILES_PORT" torlink-files.service
+fi
 curl -fsS -m 5 "http://127.0.0.1:$SERVE_PORT/health" >/dev/null 2>&1 && exit 0
 echo "\\$(date -Is) /health did not answer on $SERVE_PORT — restarting torlink" >> "$HOME/.torlnk-watchdog.log"
 # Clear any 'failed' state first: systemctl restart refuses a unit that tripped
@@ -700,7 +737,11 @@ for _ in 1 2 3 4 5 6; do
   curl -fsS -m 3 "http://127.0.0.1:$SERVE_PORT/health" >/dev/null 2>&1 && exit 0
   sleep 2
 done
-# Still dead ⇒ systemd is not managing this box (or cannot). Unsupervised it is.
+# Still dead. On a box systemd manages, stop here: Restart=always keeps trying, and
+# a bare daemon started now would take the port away from the unit for good (see
+# squatter above). The next run restarts it again.
+[ "\\$SUPERVISED" = 1 ] && exit 0
+# No units on this box ⇒ systemd is not managing it (or cannot). Unsupervised it is.
 export TORLINK_API_TOKEN="$TOK"
 export TORLINK_FILES_TOKEN="$TOK"
 export TORLINK_MAX_DOWNLOADS=2

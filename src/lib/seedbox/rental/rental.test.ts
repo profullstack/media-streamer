@@ -204,6 +204,10 @@ describe('rental service', () => {
   let tl: FakeTorlink;
   let svc: RentalService;
   let payments: number;
+  /** Add-API base URLs that are not answering /health. */
+  let down: Set<string>;
+  /** What the service's random source returns next (0 = first host, 0.99 = last). */
+  let roll: number;
 
   async function fund(userId: string, gb: 125 | 500 | 2000) {
     await svc.acceptTerms(userId, RENTAL_TERMS_VERSION);
@@ -216,14 +220,96 @@ describe('rental service', () => {
     repo.hosts = [host()];
     tl = new FakeTorlink();
     payments = 0;
+    down = new Set();
+    roll = 0;
     svc = createRentalService({
       repo,
       env: (n) => ENV[n],
       fetchImpl: tl.fetch as typeof fetch,
+      isUp: async (baseUrl) => !down.has(baseUrl),
+      random: () => roll,
       createPayment: async () => {
         payments += 1;
         return { payment: { id: `pay-${payments}` }, paymentUrl: `https://coinpayportal.com/pay/pay-${payments}` };
       },
+    });
+  });
+
+  it('does not list or pick a host that is not answering', async () => {
+    // Configured (env set, active) but its daemon is down: not capacity.
+    down.add('http://host.test:9161');
+    expect((await svc.publicHosts())[0]?.available).toBe(false);
+    expect((await svc.overview('u1')).hosts[0]?.available).toBe(false);
+    await svc.acceptTerms('u1', RENTAL_TERMS_VERSION);
+    await expect(svc.checkout('u1', { gb: 125 })).rejects.toMatchObject({ status: 503 });
+    // Back up: open again, with no restart or cache to clear on our side.
+    down.clear();
+    expect((await svc.publicHosts())[0]?.available).toBe(true);
+    await expect(svc.checkout('u1', { gb: 125 })).resolves.toMatchObject({ amountUsd: 1 });
+  });
+
+  describe('where a torrent goes', () => {
+    beforeEach(() => {
+      // Two hosts answering (the fake torlink stands in for both).
+      repo.hosts = [host(), host({ id: 'host-2', slug: 'japan-1', region: 'Japan' })];
+    });
+
+    it('picks any live host at random, one host per torrent', async () => {
+      await fund('u1', 125);
+      roll = 0;
+      const first = await svc.addTorrent('u1', magnet(HASH_A, 'A'));
+      roll = 0.99;
+      const second = await svc.addTorrent('u1', magnet(HASH_B, 'B'));
+      expect(first.hostId).toBe('host-1');
+      expect(second.hostId).toBe('host-2');
+      // No redundancy: each torrent is on exactly one host.
+      expect((await repo.listLiveTorrentsByInfohash(HASH_A)).map((t) => t.hostId)).toEqual(['host-1']);
+      expect((await repo.listLiveTorrentsByInfohash(HASH_B)).map((t) => t.hostId)).toEqual(['host-2']);
+    });
+
+    it('never lists the same torrent twice for one renter', async () => {
+      await fund('u1', 125);
+      roll = 0;
+      const first = await svc.addTorrent('u1', magnet(HASH_A, 'A'));
+      // The dice now point at the other host; the list entry already exists.
+      roll = 0.99;
+      const again = await svc.addTorrent('u1', magnet(HASH_A, 'A'));
+      expect(again.id).toBe(first.id);
+      expect(again.hostId).toBe('host-1');
+      expect(await repo.listLiveTorrentsByInfohash(HASH_A)).toHaveLength(1);
+    });
+
+    it('points a second renter at the copy the first one already has', async () => {
+      await fund('u1', 125);
+      await fund('u2', 125);
+      roll = 0.99;
+      const theirs = await svc.addTorrent('u1', magnet(HASH_A, 'Shared'));
+      roll = 0;
+      const mine = await svc.addTorrent('u2', magnet(HASH_A, 'Shared'));
+      // Two list entries, one physical copy: same host, same infohash.
+      expect(mine.id).not.toBe(theirs.id);
+      expect(mine.hostId).toBe(theirs.hostId);
+      expect(mine.hostId).toBe('host-2');
+    });
+
+    it('goes to a live host when the one that had it is down', async () => {
+      await fund('u1', 125);
+      await fund('u2', 125);
+      // Each host gets its own address so one can be down on its own.
+      const ENV2: Record<string, string> = { ...ENV, SEEDBOX_RENTAL_JAPAN_ADD_API_URL: 'http://japan.test:9161' };
+      repo.hosts = [host(), host({ id: 'host-2', slug: 'japan-1', addApiUrlEnv: 'SEEDBOX_RENTAL_JAPAN_ADD_API_URL' })];
+      const two = createRentalService({
+        repo,
+        env: (n) => ENV2[n],
+        fetchImpl: tl.fetch as typeof fetch,
+        createPayment: async () => ({ payment: { id: 'x' }, paymentUrl: 'https://coinpayportal.com/pay/x' }),
+        isUp: async (baseUrl) => !down.has(baseUrl),
+        random: () => roll,
+      });
+      roll = 0.99;
+      expect((await two.addTorrent('u1', magnet(HASH_A, 'A'))).hostId).toBe('host-2');
+      down.add('http://japan.test:9161');
+      expect((await two.addTorrent('u2', magnet(HASH_A, 'A'))).hostId).toBe('host-1');
     });
   });
 

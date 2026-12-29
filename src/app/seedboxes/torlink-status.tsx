@@ -13,8 +13,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { DownloadIcon, LoadingSpinner, RefreshIcon, UsersIcon } from '@/components/ui/icons';
+import { KEY_VAULT_HREF } from '@/components/vault-text';
 
 const POLL_MS = 3000;
+/**
+ * How long the page waits for the status proxy. The route gives each upstream
+ * call at most 6s and runs them together, so it always answers first; this is
+ * only the backstop for a request that never comes back.
+ */
+export const STATUS_CLIENT_TIMEOUT_MS = 12000;
+/** A locked vault stays locked until its owner acts, so there is no point asking every 3s. */
+const LOCKED_POLL_MS = 15000;
 
 interface RawDownload {
   id: string;
@@ -31,10 +40,13 @@ interface RawSeed {
   peers: number;
   uploaded: number;
 }
-interface StatusResponse {
+export interface StatusResponse {
   configured?: boolean;
   reachable?: boolean;
   error?: string;
+  /** `vault_locked` (HTTP 423) or `token_rejected` (the daemon answered 401/403). */
+  code?: string;
+  locked?: boolean;
   downloads?: RawDownload[];
   seeds?: RawSeed[];
   /** Unfiltered view of what torlink itself reported, for diagnosing gaps. */
@@ -155,6 +167,30 @@ function StatTile({ label, value }: { label: string; value: string }): React.Rea
   );
 }
 
+/**
+ * What the page should show, decided from one status answer.
+ *
+ * "Seedbox unreachable" used to cover everything that was not a torrent list,
+ * including a locked key vault and a rejected token, and told the owner to go
+ * check ports on a box that was up and answering (2026-12-28). Each of these has
+ * a different fix, so each gets its own state.
+ */
+export type StatusView = 'live' | 'not_configured' | 'vault_locked' | 'token_rejected' | 'unreachable';
+
+export function statusView(httpStatus: number, body: StatusResponse | null, fetchError: string | null): StatusView {
+  if (fetchError) return 'unreachable';
+  if (httpStatus === 423 || body?.locked === true || body?.code === 'vault_locked') return 'vault_locked';
+  if (body?.configured === false) return 'not_configured';
+  if (body?.code === 'token_rejected') return 'token_rejected';
+  if (!body || httpStatus >= 400 || body.reachable === false || Boolean(body.error)) return 'unreachable';
+  return 'live';
+}
+
+/** `?id=<box>` for the routes that take one, or nothing for the default box. */
+export function withBox(boxId: string): string {
+  return boxId ? `?id=${encodeURIComponent(boxId)}` : '';
+}
+
 export type TorrentAction = 'pause' | 'resume' | 'start-seed' | 'stop-seed' | 'remove' | 'delete';
 
 /** The control buttons that make sense for a torrent in its current state. */
@@ -245,34 +281,76 @@ export function TorlinkStatus(): React.ReactElement {
   // seconds, so without this a single stale record would fire an endless stream
   // of cleanup requests at a daemon we already know can wedge.
   const autoCleaned = useRef(false);
+  const [httpStatus, setHttpStatus] = useState(200);
+  // An account can have several seedboxes; this tab shows one at a time. Empty
+  // means the default box, which is all it could ever show before.
+  const [boxes, setBoxes] = useState<{ id: string | null; name: string | null; isDefault: boolean }[]>([]);
+  const [boxId, setBoxId] = useState('');
+  const boxRef = useRef('');
+  // Mirrors the locked state for the poller, which must not re-create on render.
+  const lockedRef = useRef(false);
+  const lastAsked = useRef(0);
 
-  const refresh = useCallback(async (): Promise<void> => {
+  const refresh = useCallback(async (force = false): Promise<void> => {
     if (inFlight.current) return;
+    // Locked is not a fault to retry at full speed: ask rarely, and at once when
+    // the owner comes back to the tab (they have usually just unlocked it).
+    if (!force && lockedRef.current && Date.now() - lastAsked.current < LOCKED_POLL_MS) return;
     inFlight.current = true;
+    lastAsked.current = Date.now();
     // A hung request must never wedge the poller. Without a timeout the fetch
     // promise can stay pending indefinitely, so `finally` never runs, inFlight
     // stays true, and every later tick returns early — the page then freezes on
     // its last snapshot forever, showing a stale timestamp and no error at all.
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), POLL_MS * 3);
+    const timeout = setTimeout(() => controller.abort(), STATUS_CLIENT_TIMEOUT_MS);
+    const asked = boxRef.current;
+    let stale = false;
     try {
-      const res = await fetch('/api/account/seedbox/status', {
+      const res = await fetch(`/api/account/seedbox/status${withBox(asked)}`, {
         cache: 'no-store',
         signal: controller.signal,
       });
       const json = (await res.json().catch(() => ({}))) as StatusResponse;
+      // The owner switched boxes while this was in flight: it is the old box's
+      // answer. Drop it and ask the new box at once (see `finally`).
+      if (asked !== boxRef.current) {
+        stale = true;
+        return;
+      }
+      lockedRef.current = statusView(res.status, json, null) === 'vault_locked';
+      setHttpStatus(res.status);
       setData(json);
       setFetchError(null);
       setUpdatedAt(Date.now());
     } catch (err) {
-      const aborted = err instanceof Error && /abort/i.test(err.message);
-      setFetchError(aborted ? 'Status request timed out — retrying…' : err instanceof Error ? err.message : 'Failed to load status');
+      if (asked !== boxRef.current) {
+        stale = true;
+        return;
+      }
+      const aborted = err instanceof Error && (err.name === 'AbortError' || /abort/i.test(err.message));
+      // This is OUR server not answering, not the seedbox: the route reports an
+      // unreachable seedbox as a normal answer. Say so, or the owner goes looking
+      // for a firewall problem that is not there.
+      setFetchError(
+        aborted
+          ? 'bittorrented took too long to answer the status request, retrying'
+          : err instanceof Error
+            ? err.message
+            : 'Failed to load status'
+      );
     } finally {
       clearTimeout(timeout);
       inFlight.current = false;
-      setLoading(false);
+      if (stale) retry.current();
+      else setLoading(false);
     }
   }, []);
+  // refresh cannot name itself inside its own useCallback; this holds the latest one.
+  const retry = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    retry.current = () => void refresh(true);
+  }, [refresh]);
 
   const runAction = useCallback(
     async (action: TorrentAction, t: Torrent): Promise<void> => {
@@ -282,7 +360,7 @@ export function TorlinkStatus(): React.ReactElement {
       setBusyId(t.id);
       setActionError(null);
       try {
-        const res = await fetch('/api/account/seedbox/control', {
+        const res = await fetch(`/api/account/seedbox/control${withBox(boxRef.current)}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: t.id, action, deleteFiles: action === 'delete' }),
@@ -291,7 +369,7 @@ export function TorlinkStatus(): React.ReactElement {
           const data = (await res.json().catch(() => ({}))) as { error?: string };
           setActionError(data.error ?? `Action failed (${res.status})`);
         } else {
-          await refresh(); // reflect the new state immediately
+          await refresh(true); // reflect the new state immediately
         }
       } catch (err) {
         setActionError(err instanceof Error ? err.message : 'Action failed');
@@ -306,7 +384,7 @@ export function TorlinkStatus(): React.ReactElement {
     setCleaning(true);
     setCleanupNote(null);
     try {
-      const res = await fetch('/api/account/seedbox/cleanup', { method: 'POST' });
+      const res = await fetch(`/api/account/seedbox/cleanup${withBox(boxRef.current)}`, { method: 'POST' });
       const json = (await res.json().catch(() => ({}))) as {
         removed?: number;
         skipped?: string | null;
@@ -321,7 +399,7 @@ export function TorlinkStatus(): React.ReactElement {
             (failed > 0 ? `, ${failed} could not be removed` : '')
         );
       }
-      await refresh();
+      await refresh(true);
     } catch (err) {
       setCleanupNote(err instanceof Error ? err.message : 'Cleanup failed');
     } finally {
@@ -330,9 +408,50 @@ export function TorlinkStatus(): React.ReactElement {
   }, [refresh]);
 
   useEffect(() => {
-    void refresh();
+    let cancelled = false;
+    void fetch('/api/account/seedboxes', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : { seedboxes: [] }))
+      .then((json: { seedboxes?: { id: string | null; name: string | null; isDefault: boolean }[] }) => {
+        if (!cancelled) setBoxes(json.seedboxes ?? []);
+      })
+      .catch(() => {
+        // No picker then: the tab shows the default box, as it always did.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const switchBox = useCallback(
+    (id: string): void => {
+      boxRef.current = id;
+      setBoxId(id);
+      // The other box's torrents and errors are not this one's.
+      setData(null);
+      setFetchError(null);
+      setActionError(null);
+      setCleanupNote(null);
+      setLoading(true);
+      lockedRef.current = false;
+      autoCleaned.current = false;
+      void refresh(true);
+    },
+    [refresh]
+  );
+
+  useEffect(() => {
+    void refresh(true);
     const timer = setInterval(() => void refresh(), POLL_MS);
-    return () => clearInterval(timer);
+    // Coming back from the Key vault tab (or another window) asks again at once
+    // instead of waiting out the slow locked-poll interval.
+    const onVisible = (): void => {
+      if (document.visibilityState === 'visible') void refresh(true);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [refresh]);
 
   // Autoclean on arrival: torlink never forgets a torrent whose files were
@@ -343,7 +462,7 @@ export function TorlinkStatus(): React.ReactElement {
   useEffect(() => {
     if (autoCleaned.current) return;
     if (!data?.raw?.hidden?.length) return;
-    if (data.reachable === false || data.error) return;
+    if (data.reachable === false || data.error || data.locked) return;
     autoCleaned.current = true;
     void runCleanup();
   }, [data, runCleanup]);
@@ -367,7 +486,8 @@ export function TorlinkStatus(): React.ReactElement {
     );
   }
 
-  const unreachable = Boolean(fetchError) || (data && (data.reachable === false || Boolean(data.error)));
+  const view = statusView(httpStatus, data, fetchError);
+  const unreachable = view !== 'live';
   const errorText = fetchError ?? data?.error ?? 'seedbox unreachable';
   const torrents = mergeTorrents(data?.downloads, data?.seeds);
   const downloadingCount = torrents.filter((t) => t.status === 'downloading' || t.status === 'queued').length;
@@ -376,15 +496,41 @@ export function TorlinkStatus(): React.ReactElement {
 
   return (
     <div className="space-y-4">
+      {boxes.length > 1 ? (
+        <label className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="font-medium text-text-primary">Seedbox</span>
+          <select
+            value={boxId}
+            onChange={(e) => switchBox(e.target.value)}
+            className="rounded-lg border border-border bg-bg-secondary px-3 py-1.5 text-sm text-text-primary"
+          >
+            {boxes.map((box) => (
+              <option key={box.id ?? 'default'} value={box.isDefault ? '' : (box.id ?? '')}>
+                {box.name ?? 'Unnamed'}
+                {box.isDefault ? ' (default)' : ''}
+              </option>
+            ))}
+          </select>
+          <span className="text-xs text-text-tertiary">Each torrent is on one of your {boxes.length} seedboxes.</span>
+        </label>
+      ) : null}
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs text-text-tertiary">
           <span
             className={cn(
               'inline-block h-2 w-2 rounded-full',
-              unreachable ? 'bg-status-error' : 'bg-green-500'
+              view === 'live' ? 'bg-green-500' : view === 'unreachable' ? 'bg-status-error' : 'bg-amber-500'
             )}
           />
-          {unreachable ? 'Seedbox unreachable' : 'Live'}
+          {view === 'live'
+            ? 'Live'
+            : view === 'vault_locked'
+              ? 'Key vault locked'
+              : view === 'token_rejected'
+                ? 'Token rejected'
+                : fetchError
+                  ? 'Status unavailable'
+                  : 'Seedbox unreachable'}
           {updatedAt ? (
             <span>· updated {new Date(updatedAt).toLocaleTimeString()}</span>
           ) : null}
@@ -397,7 +543,7 @@ export function TorlinkStatus(): React.ReactElement {
           ) : null}
         </div>
         <button
-          onClick={() => void refresh()}
+          onClick={() => void refresh(true)}
           className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-text-secondary hover:bg-bg-hover hover:text-text-primary"
         >
           <RefreshIcon size={14} /> Refresh
@@ -447,7 +593,45 @@ export function TorlinkStatus(): React.ReactElement {
         </div>
       ) : null}
 
-      {unreachable ? (
+      {view === 'vault_locked' ? (
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 text-sm text-text-secondary">
+          <p className="font-medium text-text-primary">Your key vault is locked</p>
+          <p className="mt-1">
+            This seedbox&apos;s access token is sealed in your key vault, so its status can&apos;t be read until you
+            unlock it. The seedbox itself is not affected: downloads and seeding carry on.
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <a
+              href={KEY_VAULT_HREF}
+              className="rounded-md bg-accent-primary px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
+            >
+              Unlock key vault
+            </a>
+            <button
+              type="button"
+              onClick={() => void refresh(true)}
+              className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text-secondary hover:bg-bg-hover hover:text-text-primary"
+            >
+              Check again
+            </button>
+          </div>
+        </div>
+      ) : view === 'token_rejected' ? (
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 text-sm text-text-secondary">
+          <p className="font-medium text-text-primary">The seedbox rejected the saved token</p>
+          <p className="mt-1">
+            torlink is up and answering, but with a different token than the one saved here (it was reinstalled or
+            its token changed). Open the <span className="font-medium text-text-primary">Setup</span> tab and run{' '}
+            <span className="font-medium text-text-primary">Install torlink &amp; open ports</span> again to re-sync
+            it.
+          </p>
+        </div>
+      ) : fetchError ? (
+        <div className="rounded-lg border border-status-error/40 bg-status-error/5 p-3 text-sm text-status-error">
+          Couldn&apos;t load the status: {fetchError}. This is a delay on our side, not a problem with your
+          seedbox.
+        </div>
+      ) : unreachable ? (
         <div className="rounded-lg border border-status-error/40 bg-status-error/5 p-3 text-sm text-status-error">
           Couldn&apos;t reach torlink: {errorText}. Check the seedbox is up and the ports are open (Setup → Test
           connection).
