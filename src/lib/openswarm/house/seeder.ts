@@ -142,6 +142,8 @@ export interface HouseTickSummary {
   /** Live leases with no host yet (none answered, or the add was refused). */
   unplaced: number;
   proofs: { passed: number; failed: number; waiting: number };
+  /** Finished torrents a host had stopped seeding, started again this pass. */
+  rearmed: number;
   /** Leases let go: the torrent deleted, or left for another holder. */
   released: number;
   deleted: number;
@@ -163,6 +165,8 @@ interface Pass {
   /** Ids of the hosts that answered /health at the start of the pass. */
   up: Set<string>;
   torrents(host: RentalHost, client: HouseTorlink): Promise<Map<string, TorlinkTorrent> | null>;
+  /** `<host id>:<infohash>` of torrents started again this pass (keepSeeding). */
+  restarted: Set<string>;
 }
 
 function emptySummary(): HouseTickSummary {
@@ -176,6 +180,7 @@ function emptySummary(): HouseTickSummary {
     placed: 0,
     unplaced: 0,
     proofs: { passed: 0, failed: 0, waiting: 0 },
+    rearmed: 0,
     released: 0,
     deleted: 0,
     deletesPending: 0,
@@ -314,6 +319,38 @@ export function createHouseSeeder(deps: HouseDeps) {
     if (seedTimeSeconds !== row.seedTimeSeconds) await repo.update(row.leaseId, { seedTimeSeconds });
   }
 
+  /**
+   * Start a finished torrent again when its host has stopped seeding it.
+   *
+   * The torlink on our hosts today (@profullstack/torlink 1.5.1) has no seed
+   * limit per torrent. It has one for the whole daemon, `--seed-time 2h`: two
+   * hours after a seed starts, the daemon stops it and its entry reads
+   * `paused`. The `seedTime` this module sends with /add is ignored there and
+   * the `seed-time` control action answers "unknown-action" (found by reading
+   * the installed build on 2026-12-29, the day before this would have gone
+   * live paying for two hours of seeding per lease). What that daemon does
+   * have is `start-seed`, which seeds a finished torrent again and gives it a
+   * fresh two hours.
+   *
+   * So the lease is kept alive from here instead: on every pass, a held torrent
+   * that is complete and not seeding is started again. With a pass every few
+   * minutes it is never stopped for longer than one interval. A newer torlink
+   * that honours the per-torrent limit simply never reaches the `paused` state,
+   * and this does nothing.
+   */
+  async function keepSeeding(row: HouseLease, pass: Pass, summary: HouseTickSummary): Promise<void> {
+    const host = pass.hosts.find((candidate) => candidate.id === row.hostId);
+    const client = host ? deps.torlink(host) : null;
+    if (!host || !client || !pass.up.has(host.id)) return;
+    const entry = (await pass.torrents(host, client))?.get(row.infohash);
+    if (!entry || !entry.complete || entry.status === 'seeding') return;
+    if (await client.control(row.infohash, 'start-seed')) {
+      summary.rearmed += 1;
+      // What this pass read is now out of date for the verdict below.
+      pass.restarted.add(`${host.id}:${row.infohash}`);
+    }
+  }
+
   /** One period's verdict for one lease, from what the host reports right now. */
   async function probe(
     lease: Lease,
@@ -383,10 +420,17 @@ export function createHouseSeeder(deps: HouseDeps) {
 
     await coverLease(client, row, entry, lease);
     if (entry.status !== 'seeding') {
-      // Held but not served is not what was paid for. Start it again so the
-      // next period can pass; this one is reported as it was found.
-      await client.control(row.infohash, 'start-seed');
-      return { kind: 'fail', detail: `the host holds the files but was not seeding them (${entry.status}); seeding was started again`, facts: { ...facts, bytes } };
+      // Held but not served is not what was paid for, and it is also what the
+      // daemon's own two hour limit looks like (see keepSeeding, which has just
+      // started it again where it could). So this pass gives no verdict: the
+      // next one reads the host afresh and passes it if it is seeding. If half
+      // the period goes by and it still is not, the period fails.
+      const restarted = pass.restarted.has(`${host.id}:${row.infohash}`);
+      return undecided(
+        restarted
+          ? `the host holds the files but had stopped seeding them (${entry.status}); seeding was started again`
+          : `the host holds the files but is not seeding them (${entry.status}) and would not start again`
+      );
     }
     return { kind: 'pass', detail: `seeding ${bytes} bytes to ${entry.peers} peers`, facts: { ...facts, bytes } };
   }
@@ -400,7 +444,9 @@ export function createHouseSeeder(deps: HouseDeps) {
     const period = Math.floor(elapsedMs / everyMs);
 
     const row = await repo.get(lease.id);
-    // This period already has its verdict; the host is not asked again.
+    // Every pass, verdict due or not: see keepSeeding.
+    if (row && row.status === 'held') await keepSeeding(row, pass, summary);
+    // This period already has its verdict; the host is not asked for one again.
     if (row && row.lastPeriod !== null && row.lastPeriod >= period) return;
 
     const verdict = await probe(lease, offer, row, pass, { elapsedMs, intoPeriodMs: elapsedMs - period * everyMs, everyMs });
@@ -494,6 +540,7 @@ export function createHouseSeeder(deps: HouseDeps) {
         if (!asked.has(host.id)) asked.set(host.id, client.status());
         return asked.get(host.id) as Promise<Map<string, TorlinkTorrent> | null>;
       },
+      restarted: new Set(),
     };
 
     // 2. Take what the policy allows. One lease per offer, ever: the hub keeps

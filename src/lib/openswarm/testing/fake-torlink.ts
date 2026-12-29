@@ -25,6 +25,15 @@ export class FakeHost {
   controls: { id: string; action: string; seedTime?: unknown }[] = [];
   /** Every add-API path asked for, in order, so a test can count requests. */
   hits: string[] = [];
+  /**
+   * Behave like the torlink our hosts actually run (@profullstack/torlink 1.5.1):
+   * no seed limit per torrent. /add ignores `seedTime`, the `seed-time` control
+   * action is "unknown-action", and nothing reports seedTimeMs or seedUntil. The
+   * daemon-wide two hour limit is played by a test calling `daemonLimit`.
+   */
+  legacy = false;
+  /** `start-seed` is acknowledged but the torrent does not start (a broken copy). */
+  stuck = false;
 
   constructor(readonly name: string) {}
 
@@ -53,6 +62,12 @@ export class FakeHost {
     return this.downloads.has(hash) || this.seeds.has(hash);
   }
 
+  /** The daemon's own limit ran out: it stops seeding the torrent and keeps the files. */
+  daemonLimit(hash: string): void {
+    const seed = this.seeds.get(hash);
+    if (seed) seed.status = 'paused';
+  }
+
   /** The seed limit of the last /add or seed-time control for a torrent, in seconds. */
   lastSeedTime(hash: string): unknown {
     const set = [...this.controls].reverse().find((control) => control.id === hash && control.action === 'seed-time');
@@ -75,7 +90,7 @@ export class FakeHost {
         name: '(unknown)',
         progress: 10,
         status: 'downloading',
-        ...(typeof body.seedTime === 'number' ? { seedTimeMs: body.seedTime * 1000 } : {}),
+        ...(typeof body.seedTime === 'number' && !this.legacy ? { seedTimeMs: body.seedTime * 1000 } : {}),
       });
       return Response.json({ ok: true, outcome: 'added' });
     }
@@ -89,7 +104,8 @@ export class FakeHost {
       if (!download && !seed) return Response.json({ error: 'not found' }, { status: 404 });
       if (action === 'pause' && download) download.status = 'paused';
       if (action === 'resume' && download) download.status = 'downloading';
-      if (action === 'start-seed' && seed) seed.status = 'seeding';
+      if (action === 'start-seed' && seed && !this.stuck) seed.status = 'seeding';
+      if (action === 'seed-time' && this.legacy) return Response.json({ ok: false, error: 'unknown-action' }, { status: 400 });
       if (action === 'seed-time') {
         const target = seed ?? download;
         if (target && typeof body.seedTime === 'number') target.seedTimeMs = body.seedTime * 1000;
