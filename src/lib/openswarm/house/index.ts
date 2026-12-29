@@ -60,7 +60,6 @@ function getHouseSeeder(): HouseSeeder {
         return conn ? isUp(conn.http.baseUrl) : false;
       },
       now: () => new Date(),
-      random: Math.random,
       env: processEnv,
     });
   }

@@ -90,7 +90,7 @@ describe('the hire a seeder form', () => {
     expect(await screen.findByText('An unpaid one')).toBeInTheDocument();
     expect(screen.getByText(/Not paid yet\. Nothing is seeded until it is\./)).toBeInTheDocument();
     expect(screen.getByText(/Being seeded by 1 until/)).toBeInTheDocument();
-    expect(screen.getByText(/A seeder has taken it and is fetching it\./)).toBeInTheDocument();
+    expect(screen.getByText(/Paid\. A seedbox has taken it and is fetching it\./)).toBeInTheDocument();
     // Only the unpaid one can be paid for.
     expect(screen.getAllByRole('button', { name: /^Pay \$/ })).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Pay $1.01' })).toBeInTheDocument();

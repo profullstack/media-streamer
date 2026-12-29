@@ -31,6 +31,25 @@ describe('open signups setting', () => {
     expect(await signupsOpen()).toBe(false);
   });
 
+  it('keeps the last answer it read when a later read fails, and asks again soon', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      expect(await signupsOpen(client({ data: { value: true } }))).toBe(true);
+      // The cache runs out while the database is not answering: still open, not "invite only".
+      vi.setSystemTime(Date.now() + 60_000);
+      const failing = client({ error: { message: 'timeout' } });
+      expect(await signupsOpen(failing)).toBe(true);
+      // The failure is held for two seconds only, then the setting is read again.
+      const off = client({ data: { value: false } });
+      expect(await signupsOpen(off)).toBe(true);
+      expect(off.maybeSingle).not.toHaveBeenCalled();
+      vi.setSystemTime(Date.now() + 3_000);
+      expect(await signupsOpen(off)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('caches one answer', async () => {
     const c = client({ data: { value: true } });
     expect(await signupsOpen(c)).toBe(true);

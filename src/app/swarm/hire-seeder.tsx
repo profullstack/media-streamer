@@ -95,7 +95,7 @@ function stateText(request: Pick<MyRequest, 'state' | 'seeders' | 'fetching' | '
     case 'waiting':
       return `Paid. Waiting out the claim window until ${when(request.claimWindowEndsAt)}.`;
     case 'listed':
-      return request.fetching > 0 ? 'Listed. A seeder has taken it and is fetching it.' : 'Listed. No seeder has taken it yet.';
+      return request.fetching > 0 ? 'Paid. A seedbox has taken it and is fetching it.' : 'Paid. A seedbox picks it up within a few minutes.';
     case 'seeded':
       return `Being seeded by ${request.seeders} until ${when(request.expiresAt)}.`;
     case 'voided':
@@ -527,8 +527,10 @@ export function HireSeeder(): React.ReactElement {
             </p>
           ) : null}
           <p className="mt-2 text-xs text-text-muted">
-            The term starts when the claim window ends, {quote.claimHours} hours after you post. A period that is not
-            proven is not paid for; paying back what a request did not spend is not automatic yet.
+            {quote.claimHours > 0
+              ? `The term starts when the claim window ends, ${quote.claimHours} hours after you post.`
+              : 'The term starts when you post, and seeding starts within minutes of the payment settling.'}{' '}
+            A period that is not proven is not paid for; paying back what a request did not spend is not automatic yet.
           </p>
           {quote.house.takes ? null : (
             <p className="mt-2 text-status-warning">

@@ -36,6 +36,8 @@ export interface HouseRepo {
   /** Every lease the house still has a torrent placed for. */
   listHeld(): Promise<HouseLease[]>;
   get(leaseId: string): Promise<HouseLease | null>;
+  /** The host the newest row went to, held or released: where the round robin stands. Null before the first. */
+  lastPlacedHostId(): Promise<string | null>;
   /** Held rows for an infohash, on any host, oldest first. */
   listHeldByInfohash(infohash: string): Promise<HouseLease[]>;
   place(row: { leaseId: string; offerId: string; hostId: string; infohash: string; seedTimeSeconds: number }): Promise<HouseLease>;
@@ -76,6 +78,12 @@ export const supabaseHouseRepo: HouseRepo = {
   async get(leaseId) {
     const row = must(await db().from(TABLE).select('*').eq('lease_id', leaseId).maybeSingle());
     return row ? toLease(row as Record<string, unknown>) : null;
+  },
+
+  async lastPlacedHostId() {
+    const rows = must(await db().from(TABLE).select('host_id, created_at').order('created_at', { ascending: false }).limit(1));
+    const newest = ((rows ?? []) as Record<string, unknown>[])[0];
+    return newest ? String(newest.host_id) : null;
   },
 
   async listHeldByInfohash(infohash) {

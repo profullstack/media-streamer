@@ -45,6 +45,11 @@ const base = {
   days: 30,
 };
 
+/** `own` is a claim only the requester can know to be true, so it still waits out the window. */
+const owned = { ...base, basis: 'own', license: undefined };
+/** A house told to take `own` too, so a request on that basis can be posted from the form. */
+const takesOwn = (name: string): string | undefined => (name === 'OPENSWARM_HOUSE_BASES' ? 'own,open-license,public-domain' : undefined);
+
 let db: MemoryDb;
 let payments: { id: string; amount: number; metadata?: Record<string, string>; redirectUrl?: string; webhookUrl?: string }[];
 const env = (): undefined => undefined;
@@ -165,8 +170,12 @@ describe('the quote', () => {
       feeUsd: '0.128850',
       totalUsd: '13.013850',
       chargeUsd: 13.02,
-      claimHours: 24,
+      // An open licence does not depend on who is asking: no claim window.
+      claimHours: 0,
     });
+    expect(quoteHire(readHireRequest({ ...base, basis: 'public-domain' }), env).claimHours).toBe(0);
+    // The requester's own word for it still waits a day.
+    expect(quoteHire(readHireRequest(owned), takesOwn).claimHours).toBe(24);
   });
 
   it('raises the rate, not the fee, when a small request would not reach a dollar', () => {
@@ -256,7 +265,11 @@ describe('posting a request', () => {
     await expect(postHire(ALICE, base, deps())).rejects.toThrow(/Agree/);
     expect(db.rows('openswarm_attestations')).toHaveLength(0);
     expect(consentText(24)).toContain('waits 24 hours');
+    expect(consentText(24)).toContain('open licence or the public domain is listed as soon as it is paid for');
+    expect(consentText(24)).toContain('A notice can void it at any time');
     expect(consentText(24)).toContain('I accept takedown');
+    // One window for every basis is said as one rule.
+    expect(consentText(24, 24)).toContain('It waits 24 hours before it is listed');
   });
 
   it('registers a signed attestation and a signed offer, and answers the payment page', async () => {
@@ -265,7 +278,8 @@ describe('posting a request', () => {
     const key = await requesterPublicKey(ALICE);
     expect(posted.paymentUrl).toBe('https://coinpayportal.com/pay/pay-1');
 
-    // The attestation is the member's signed consent, waiting out its window in the open.
+    // The attestation is the member's signed consent. An open licence has no
+    // claim window, so it is honoured as it is written.
     const [attestation] = db.rows('openswarm_attestations');
     expect(attestation).toMatchObject({
       id: posted.attestationId,
@@ -274,9 +288,11 @@ describe('posting a request', () => {
       basis: 'open-license',
       license: 'CC-BY-4.0',
       infohash_v1: HASH,
-      status: 'claimed',
+      status: 'honoured',
+      claim_window_ends_at: new Date(T0).toISOString(),
       notice_endpoint: 'mailto:legal@bittorrented.com',
     });
+    expect(attestation.honoured_at).toBe(new Date(T0).toISOString());
     const signed = attestation.record as SignedRecord;
     expect(signed.acceptsTakedown).toBe(true);
     expect(verifiedBy(signed, key as string)).toBe(true);
@@ -288,9 +304,9 @@ describe('posting a request', () => {
     expect(offer).toMatchObject({ id: posted.offerId, requester_key: key, status: 'unpaid', seeders_min: 1, seeders_max: 1, budget_usd: 1, fee_usd: 0.01 });
     expect(offer.trackers).toEqual(['udp://tracker.test:1337']);
     expect(verifiedBy(offer.record as SignedRecord, key as string)).toBe(true);
-    // Its term starts when the claim window ends, so the days paid for can all be worked.
-    expect(offer.starts_at).toBe(new Date(T0 + 24 * HOUR).toISOString());
-    expect(offer.expires_at).toBe(new Date(T0 + 24 * HOUR + 30 * 24 * HOUR).toISOString());
+    // With no window to wait out, its term starts as it is written.
+    expect(offer.starts_at).toBe(new Date(T0).toISOString());
+    expect(offer.expires_at).toBe(new Date(T0 + 30 * 24 * HOUR).toISOString());
 
     // The payment is for the quoted total and carries what the webhook dispatches on.
     expect(payments[0]).toMatchObject({
@@ -299,6 +315,16 @@ describe('posting a request', () => {
       webhookUrl: 'https://bittorrented.com/api/webhooks/coinpayportal',
     });
     expect(payments[0].redirectUrl).toContain('/swarm?offer=');
+  });
+
+  it("keeps the claim window for a basis that is the requester's word: claimed, and the term starts when it ends", async () => {
+    unlock(ALICE);
+    const posted = await postHire(ALICE, { ...owned, consent: true }, { ...deps(), env: takesOwn });
+    const [attestation] = db.rows('openswarm_attestations');
+    expect(attestation).toMatchObject({ id: posted.attestationId, basis: 'own', status: 'claimed', claim_window_ends_at: new Date(T0 + 24 * HOUR).toISOString() });
+    const [offer] = db.rows('openswarm_offers');
+    expect(offer.starts_at).toBe(new Date(T0 + 24 * HOUR).toISOString());
+    expect(offer.expires_at).toBe(new Date(T0 + 24 * HOUR + 30 * 24 * HOUR).toISOString());
   });
 
   it('keeps the request when the payment page cannot be made', async () => {
@@ -362,11 +388,12 @@ describe('posting a request', () => {
 });
 
 describe('paying for an offer', () => {
-  async function posted(): Promise<{ offerId: string; key: string }> {
+  async function posted(request: Record<string, unknown> = base, with_: Parameters<typeof postHire>[2] = deps()): Promise<{ offerId: string; key: string }> {
     unlock(ALICE);
-    const out = await postHire(ALICE, { ...base, consent: true }, deps());
+    const out = await postHire(ALICE, { ...request, consent: true }, with_);
     return { offerId: out.offerId, key: (await requesterPublicKey(ALICE)) as string };
   }
+  const postedOwn = () => posted(owned, { ...deps(), env: takesOwn });
   const confirmed = (offerId: string, paymentId: string, amountUsd?: string) =>
     handleOfferWebhook({ type: 'payment.confirmed', paymentId, amountUsd, metadata: { type: OFFER_PAYMENT_TYPE, offerId } });
 
@@ -394,11 +421,28 @@ describe('paying for an offer', () => {
     expect(db.rows('openswarm_offers')[0]).toMatchObject({ status: 'pending', paid_at: paidAt });
   });
 
-  it('lists the offer only once it is funded AND its claim window has passed', async () => {
+  it('lists an open-licence offer the moment it is funded, and a seeder can take it at once', async () => {
     const { offerId } = await posted();
+    // Not paid for, not listed.
+    expect(await hub.listMarket()).toHaveLength(0);
+    await confirmed(offerId, 'pay-1');
+    expect((await hub.listMarket()).map((row) => row.offer.id)).toEqual([offerId]);
+    // Nothing was left for the housekeeping pass to do.
+    expect(await hub.honourDueClaims(new Date())).toBe(0);
+
+    const seederPrivate = generatePrivateKey();
+    const seeder = publicKeyOf(seederPrivate);
+    await hub.registerParty({ key: seeder, payoutAddress: '0xabc', payoutNetwork: 'eip155:8453' });
+    const sig = signRecord(hub.leaseRequestRecord(offerId, seeder), seederPrivate).sig;
+    expect(await hub.takeLease({ offerId, seederKey: seeder, sig })).toMatchObject({ offerId, status: 'fetching' });
+  });
+
+  it("lists an offer on the requester's own word only once it is funded AND its claim window has passed", async () => {
+    const { offerId } = await postedOwn();
     expect(await hub.listMarket()).toHaveLength(0);
     await confirmed(offerId, 'pay-1');
     // Funded, but the claim is still inside its window.
+    expect(await hub.honourDueClaims(new Date())).toBe(0);
     expect(await hub.listMarket()).toHaveLength(0);
     vi.setSystemTime(T0 + 25 * HOUR);
     expect(await hub.honourDueClaims(new Date())).toBe(1);
@@ -406,7 +450,7 @@ describe('paying for an offer', () => {
   });
 
   it('lets nobody take a lease inside the claim window, even with the offer id in hand', async () => {
-    const { offerId } = await posted();
+    const { offerId } = await postedOwn();
     await confirmed(offerId, 'pay-1');
     const seederPrivate = generatePrivateKey();
     const seeder = publicKeyOf(seederPrivate);
@@ -457,9 +501,18 @@ describe('paying for an offer', () => {
 });
 
 describe('where a request stands', () => {
+  it('goes from unpaid straight to listed for an open licence, with no wait', async () => {
+    unlock(ALICE);
+    const { offerId } = await postHire(ALICE, { ...base, consent: true }, deps());
+    const stateNow = async () => (await listMyRequests(ALICE)).requests[0];
+    expect(await stateNow()).toMatchObject({ offerId, state: 'unpaid' });
+    await handleOfferWebhook({ type: 'payment.confirmed', paymentId: 'pay-1', metadata: { offerId } });
+    expect(await stateNow()).toMatchObject({ state: 'listed', seeders: 0, fetching: 0 });
+  });
+
   it('walks unpaid, waiting, listed, seeded and ended', async () => {
     unlock(ALICE);
-    const { offerId } = await postHire(ALICE, { ...base, days: 2, consent: true }, deps());
+    const { offerId } = await postHire(ALICE, { ...owned, days: 2, consent: true }, { ...deps(), env: takesOwn });
     const stateNow = async () => (await listMyRequests(ALICE)).requests[0];
     expect(await stateNow()).toMatchObject({ offerId, state: 'unpaid', description: 'A public dataset', infohash: HASH, days: 2 });
 
@@ -500,17 +553,17 @@ describe('where a request stands', () => {
 
 describe('the hub housekeeping this depends on', () => {
   it('honours every due claim it can, even when one of them never can be', async () => {
-    // Two keys claim the same infohash on a basis that does not depend on who
-    // asks, which the hub accepts; a third claim is unrelated. One UPDATE over
-    // all three would have failed on the unique index and honoured none.
-    const claim = async (infohash: string): Promise<string> => {
+    // Two keys claim the same infohash, which the hub accepts while neither is
+    // honoured; a third claim is unrelated. One UPDATE over all three would
+    // have failed on the unique index and honoured none.
+    const claim = async (infohash: string, basis = 'own'): Promise<string> => {
       const priv = generatePrivateKey();
       const record = {
         openswarm: '0.1',
         type: 'pay2seed.attestation',
         requester: publicKeyOf(priv),
         visibility: 'public',
-        basis: 'public-domain',
+        basis,
         subject: { infohashV1: infohash },
         readme: '# r\n\ntext\n',
         readmeSha256: hub.sha256Hex('# r\n\ntext\n'),
@@ -531,5 +584,44 @@ describe('the hub housekeeping this depends on', () => {
     warned.mockRestore();
     const status = (id: string) => db.rows('openswarm_attestations').find((row) => row.id === id)?.status;
     expect([status(first), status(second), status(other)]).toEqual(['honoured', 'claimed', 'honoured']);
+  });
+
+  it('honours an open claim as it is written, and one written under the old day-long window on the next pass', async () => {
+    const claim = async (infohash: string): Promise<string> => {
+      const priv = generatePrivateKey();
+      const record = {
+        openswarm: '0.1',
+        type: 'pay2seed.attestation',
+        requester: publicKeyOf(priv),
+        visibility: 'public',
+        basis: 'public-domain',
+        subject: { infohashV1: infohash },
+        readme: '# r\n\ntext\n',
+        readmeSha256: hub.sha256Hex('# r\n\ntext\n'),
+        notice: 'mailto:legal@bittorrented.com',
+        acceptsTakedown: true,
+        createdAt: new Date().toISOString(),
+      };
+      return (await hub.registerAttestation({ ...record, sigs: [signRecord(record, priv)] })).id;
+    };
+    const status = (id: string) => db.rows('openswarm_attestations').find((row) => row.id === id)?.status;
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const first = await claim(HASH);
+    expect(status(first)).toBe('honoured');
+    // A second key on the same infohash is accepted on this basis, but one
+    // infohash has one honoured claim: it stays claimed, and that is logged.
+    const second = await claim(HASH);
+    expect(status(second)).toBe('claimed');
+    expect(warned).toHaveBeenCalledTimes(1);
+
+    // A claim from before this rule: still `claimed`, its stored window a day out.
+    const old = await claim('c'.repeat(40));
+    const row = db.rows('openswarm_attestations').find((entry) => entry.id === old);
+    Object.assign(row as object, { status: 'claimed', honoured_at: null, claim_window_ends_at: new Date(T0 + 24 * HOUR).toISOString() });
+    expect(await hub.honourDueClaims(new Date())).toBe(1);
+    expect(status(old)).toBe('honoured');
+    expect(status(second)).toBe('claimed');
+    warned.mockRestore();
   });
 });

@@ -59,8 +59,6 @@ function world() {
   };
   const read = (name: string): string | undefined => env[name];
   const fetchImpl = poolFetch([alpha, beta]);
-  /** Draws for the random host choice, in order; 0 (the first live host) once they run out. */
-  const rolls: number[] = [];
   const logs: string[] = [];
 
   // The hub's real functions, in an object a test can wrap one of.
@@ -96,7 +94,6 @@ function world() {
       }
     },
     now: () => new Date(),
-    random: () => rolls.shift() ?? 0,
     env: read,
     log: (line) => logs.push(line),
   });
@@ -159,15 +156,21 @@ function world() {
   const leases = () => hub.listLeasesFor(houseKey);
   const held = (id: string) => supabaseHouseRepo.get(id);
 
-  return { db, alpha, beta, pool, env, rolls, logs, seeder, houseHub, request, pay, houseKey, housePrivate, leases, held, member };
+  return { db, alpha, beta, pool, env, logs, seeder, houseHub, request, pay, houseKey, housePrivate, leases, held, member };
 }
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   at(0);
+  // Most of these walk a lease through a day-long claim window, which an open
+  // basis only has when the hub is configured to give it one. What happens by
+  // default (no window: paid for, then seeded on the next pass) is under
+  // "seeding as soon as it is paid for".
+  vi.stubEnv('OPENSWARM_OPEN_CLAIM_HOURS', '24');
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
@@ -191,9 +194,8 @@ describe('a lease from request to its end', () => {
     expect(w.beta.adds).toHaveLength(0);
 
     // The window passes. The claim is honoured, the offer is listed, and the
-    // house takes it, on the host the random draw picks (the second of two).
+    // house takes it, on the host whose turn it is (the first, nothing placed yet).
     at(25);
-    w.rolls.push(0.99);
     tick = await w.seeder.tick();
     expect(tick).toMatchObject({ honoured: 1, leasesTaken: 1, placed: 1, proofs: { passed: 0, failed: 0, waiting: 1 } });
     expect((await hub.getOffer(offerId))?.status).toBe('active');
@@ -201,16 +203,16 @@ describe('a lease from request to its end', () => {
     const [lease] = await w.leases();
     expect(lease).toMatchObject({ offerId, status: 'fetching', lane: 'h2b', slot: 1 });
     const row = await w.held(lease.id);
-    expect(row).toMatchObject({ hostId: 'host-beta', infohash: HASH, status: 'held' });
+    expect(row).toMatchObject({ hostId: 'host-alpha', infohash: HASH, status: 'held' });
 
     // The house registered itself as a bit with somewhere to be paid.
     expect(await hub.getParty(w.houseKey)).toMatchObject({ kind: 'bit', label: HOUSE_LABEL, payoutNetwork: 'internal' });
 
     // One copy, on one host, with the trackers the request carried and a seed
     // time that outlasts the lease (the daemons would stop it after two hours).
-    expect(w.alpha.adds).toHaveLength(0);
-    expect(w.beta.adds).toHaveLength(1);
-    const [added] = w.beta.adds;
+    expect(w.beta.adds).toHaveLength(0);
+    expect(w.alpha.adds).toHaveLength(1);
+    const [added] = w.alpha.adds;
     expect(added.magnet).toBe(`magnet:?xt=urn:btih:${HASH}&tr=${encodeURIComponent('udp://tracker.test:1337')}`);
     const leaseSeconds = (Date.parse(lease.endsAt) - Date.now()) / 1000;
     expect(added.seedTime).toBe(leaseSeconds + SEED_MARGIN_HOURS * 3600);
@@ -218,7 +220,7 @@ describe('a lease from request to its end', () => {
     expect(Date.parse(lease.endsAt)).toBe(T0 + 24 * HOUR + 30 * 24 * HOUR);
 
     // The download finishes. The first period is proven and paid, once.
-    w.beta.finish(HASH, 'dataset', 2 * GIB);
+    w.alpha.finish(HASH, 'dataset', 2 * GIB);
     at(26);
     tick = await w.seeder.tick();
     expect(tick.proofs).toEqual({ passed: 1, failed: 0, waiting: 0 });
@@ -241,7 +243,7 @@ describe('a lease from request to its end', () => {
 
     // The torrent disappears from the host. One failed period lapses the
     // lease; nothing is deleted yet, because a lapse can be recovered from.
-    w.beta.lose(HASH);
+    w.alpha.lose(HASH);
     at(37.5);
     tick = await w.seeder.tick();
     expect(tick).toMatchObject({ proofs: { passed: 0, failed: 1, waiting: 0 }, released: 0, deleted: 0 });
@@ -253,15 +255,15 @@ describe('a lease from request to its end', () => {
     tick = await w.seeder.tick();
     expect(tick).toMatchObject({ proofs: { passed: 0, failed: 1, waiting: 0 }, released: 1, deleted: 1 });
     expect((await w.leases())[0].status).toBe('ended');
-    expect(w.beta.controls.at(-1)).toEqual({ id: HASH, action: 'delete' });
+    expect(w.alpha.controls.at(-1)).toEqual({ id: HASH, action: 'delete' });
     expect(await w.held(lease.id)).toMatchObject({ status: 'released', releaseReason: 'the lease ended; the torrent was deleted' });
 
     // The house does not take the same offer a second time, and asks the host nothing more.
     at(49.5);
-    const controls = w.beta.controls.length;
+    const controls = w.alpha.controls.length;
     tick = await w.seeder.tick();
     expect(tick).toMatchObject({ leasesTaken: 0, placed: 0, released: 0 });
-    expect(w.beta.controls).toHaveLength(controls);
+    expect(w.alpha.controls).toHaveLength(controls);
 
     // Standing and balance are the hub's own arithmetic on what was reported.
     const party = await hub.getParty(w.houseKey);
@@ -354,15 +356,92 @@ describe('what the house will and will not take', () => {
   });
 });
 
+describe('seeding as soon as it is paid for', () => {
+  beforeEach(() => {
+    // The default: an open basis has no claim window.
+    vi.stubEnv('OPENSWARM_OPEN_CLAIM_HOURS', '');
+  });
+
+  it('takes a paid open-licence request on the very next pass, with nobody accepting it and no day of waiting', async () => {
+    const w = world();
+    const offerId = await request(w);
+    expect(w.db.rows('openswarm_attestations')[0].status).toBe('honoured');
+
+    // Posted but unpaid: nothing is taken or seeded.
+    expect(await w.seeder.tick()).toMatchObject({ ran: true, honoured: 0, leasesTaken: 0, placed: 0 });
+    expect([...w.alpha.adds, ...w.beta.adds]).toHaveLength(0);
+
+    // The payment lands. The same minute's pass takes the lease and sends the
+    // torrent to a seedbox: the claim was honoured when it was written.
+    await w.pay(offerId);
+    const tick = await w.seeder.tick();
+    expect(tick).toMatchObject({ honoured: 0, leasesTaken: 1, placed: 1, proofs: { passed: 0, failed: 0, waiting: 1 } });
+    expect((await hub.getOffer(offerId))?.status).toBe('active');
+    expect(w.alpha.adds).toHaveLength(1);
+
+    // The term runs from the moment it was posted: thirty days, none of them spent waiting.
+    const [lease] = await w.leases();
+    expect(lease).toMatchObject({ offerId, status: 'fetching' });
+    expect(Date.parse(lease.endsAt)).toBe(T0 + 30 * 24 * HOUR);
+  });
+
+  it('still waits out the window for a claim that is only the requester\'s word, when the house is told to take those', async () => {
+    const w = world();
+    w.env.OPENSWARM_HOUSE_BASES = 'own,open-license,public-domain';
+    const offerId = await request(w, { basis: 'own', license: undefined });
+    await w.pay(offerId);
+    expect(await w.seeder.tick()).toMatchObject({ honoured: 0, leasesTaken: 0, placed: 0 });
+    at(25);
+    expect(await w.seeder.tick()).toMatchObject({ honoured: 1, leasesTaken: 1, placed: 1 });
+  });
+});
+
 describe('choosing a host', () => {
+  it('rotates through the live hosts, one new torrent each, and a host that is down misses its turn', async () => {
+    vi.stubEnv('OPENSWARM_OPEN_CLAIM_HOURS', '');
+    const w = world();
+    let hour = 0;
+    const hostOf = async (letter: string): Promise<unknown> => {
+      const hash = letter.repeat(40);
+      const offerId = await request(w, { magnet: `magnet:?xt=urn:btih:${hash}&dn=${letter}&tr=udp%3A%2F%2Ftracker.test%3A1337` });
+      await w.pay(offerId);
+      // An hour apart, each in a pass of its own: the turn is read back from the table.
+      at((hour += 1));
+      expect(await w.seeder.tick()).toMatchObject({ leasesTaken: 1, placed: 1 });
+      return w.db.rows('openswarm_house_leases').find((row) => row.infohash === hash)?.host_id;
+    };
+
+    // Nothing placed yet: the first host in the order, then they take turns.
+    expect(await hostOf('1')).toBe('host-alpha');
+    expect(await hostOf('2')).toBe('host-beta');
+    expect(await hostOf('3')).toBe('host-alpha');
+
+    // It is beta's turn and beta is down: the turn passes on, and comes back to beta after.
+    w.beta.up = false;
+    expect(await hostOf('4')).toBe('host-alpha');
+    w.beta.up = true;
+    expect(await hostOf('5')).toBe('host-beta');
+    expect(await hostOf('6')).toBe('host-alpha');
+  });
+
+  it('gives two new torrents taken in one pass to two different hosts', async () => {
+    const w = world();
+    for (const letter of ['1', '2']) {
+      const offerId = await request(w, { magnet: `magnet:?xt=urn:btih:${letter.repeat(40)}&dn=${letter}&tr=udp%3A%2F%2Ftracker.test%3A1337` });
+      await w.pay(offerId);
+    }
+    at(25);
+    expect(await w.seeder.tick()).toMatchObject({ leasesTaken: 2, placed: 2 });
+    expect(w.db.rows('openswarm_house_leases').map((row) => row.host_id).sort()).toEqual(['host-alpha', 'host-beta']);
+  });
+
   it('never chooses a host that is down', async () => {
     const w = world();
     const offerId = await request(w);
     await w.pay(offerId);
     at(25);
+    // It is the first host's turn; it is down, so the turn passes to the next.
     w.alpha.up = false;
-    // The draw says "first host"; the first host is down, so the only live one is first.
-    w.rolls.push(0);
     const tick = await w.seeder.tick();
     expect(tick).toMatchObject({ liveHosts: 1, leasesTaken: 1, placed: 1 });
     expect(w.alpha.adds).toHaveLength(0);
@@ -391,13 +470,11 @@ describe('choosing a host', () => {
     await w.pay(long);
     await w.pay(short);
     at(25);
-    // One draw only. If the second lease drew as well it would get 0.99 and land on beta.
-    w.rolls.push(0, 0.99);
+    // One turn only. If the second lease took the next turn it would land on beta.
     const tick = await w.seeder.tick();
     expect(tick).toMatchObject({ leasesTaken: 2, placed: 2 });
     const rows = w.db.rows('openswarm_house_leases');
     expect(rows.map((row) => row.host_id)).toEqual(['host-alpha', 'host-alpha']);
-    expect(w.rolls).toEqual([0.99]);
     expect(w.beta.adds).toHaveLength(0);
 
     // The second add found the torrent already there, so its limit was set by
@@ -432,7 +509,7 @@ describe('choosing a host', () => {
     const offerId = await request(w, { days: 2 });
     await w.pay(offerId);
     at(25);
-    w.rolls.push(0); // would be alpha, if the copy on beta did not come first
+    // It is alpha's turn, but the copy on beta comes first.
     const tick = await w.seeder.tick();
     expect(tick).toMatchObject({ leasesTaken: 1, placed: 1, proofs: { passed: 1, failed: 0, waiting: 0 } });
     expect(w.alpha.adds).toHaveLength(0);

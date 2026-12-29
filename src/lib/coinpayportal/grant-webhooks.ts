@@ -65,12 +65,31 @@ export async function dispatchGrantWebhook(kind: GrantKind, input: GrantWebhookI
       return handleIptvShareWebhook(payload);
     case 'seedbox_gb':
       return getRentalService().handleWebhook({ type: payload.type, paymentId: payload.paymentId });
-    case OFFER_PAYMENT_TYPE:
-      return handleOfferWebhook({
+    case OFFER_PAYMENT_TYPE: {
+      const result = await handleOfferWebhook({
         type: payload.type,
         paymentId: payload.paymentId,
         amountUsd: input.amountUsd ?? null,
         metadata: input.metadata ?? null,
       });
+      // Seeding starts when the money lands, not at the next scheduled pass.
+      if (result.action === 'paid') startHouseSeeder();
+      return result;
+    }
   }
+}
+
+/**
+ * One pass of the house seeder, started and not waited for: the webhook has to
+ * answer CoinPay quickly, and a pass talks to every seedbox in the pool. The
+ * scheduled pass (/api/cron/openswarm-house) is still what verifies and what
+ * retries; this only saves a paid request the wait for it. Loaded on demand so
+ * the other grant kinds do not pull the seeder in.
+ */
+function startHouseSeeder(): void {
+  void import('@/lib/openswarm/house')
+    .then(({ houseTick }) => houseTick())
+    .catch((error: unknown) => {
+      console.error('[openswarm-house] the pass started by a payment failed', error instanceof Error ? error.message : error);
+    });
 }
