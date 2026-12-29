@@ -429,7 +429,11 @@ export function HireSeeder(): React.ReactElement {
           <div className="space-y-3 sm:col-span-2">
             <p className="text-xs text-text-muted">
               A torrent is made from the files right here in your browser, which gives you its magnet link straight away. Nothing
-              is uploaded to make it. Once the request is paid, the files are sent to our seedbox, which seeds them.
+              is uploaded to make it. Once the request is paid, the files are sent to our seedbox, which seeds them.{' '}
+              <a href="/seedboxes?tab=create" className="text-accent-primary hover:underline">
+                Have your own seedbox? Seeding there is free
+              </a>
+              .
             </p>
             <div className="flex flex-wrap gap-4">
               <div>

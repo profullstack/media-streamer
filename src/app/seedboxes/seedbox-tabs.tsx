@@ -10,7 +10,7 @@
 
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
-import { DownloadIcon, PlusIcon, SettingsIcon, CreditCardIcon } from '@/components/ui/icons';
+import { DownloadIcon, MagnetIcon, PlusIcon, SettingsIcon, CreditCardIcon } from '@/components/ui/icons';
 import { AddTorrent } from './add-torrent';
 import { SeedMyFiles } from './seed-my-files';
 import { SeedboxManager } from './seedbox-manager';
@@ -21,7 +21,7 @@ import { HostedSeedbox } from './hosted-seedbox';
 import { useAuth } from '@/hooks/use-auth';
 import { LEGAL_MODE } from '@/lib/legal-mode';
 
-type SeedboxTab = 'start' | 'hosted' | 'setup' | 'add' | 'status' | 'rent';
+type SeedboxTab = 'start' | 'hosted' | 'setup' | 'add' | 'create' | 'status' | 'rent';
 
 const TABS: { id: SeedboxTab; label: string; icon: typeof SettingsIcon }[] = [
   // First: most people arriving here have no box connected, and often no box.
@@ -30,6 +30,10 @@ const TABS: { id: SeedboxTab; label: string; icon: typeof SettingsIcon }[] = [
   { id: 'hosted', label: 'BitTorrented seedbox', icon: CreditCardIcon },
   { id: 'setup', label: 'Setup', icon: SettingsIcon },
   { id: 'add', label: 'Add', icon: PlusIcon },
+  // Make a torrent from files on this device and seed it on your own boxes
+  // (./seed-my-files.tsx). Its own tab, and /seedboxes?tab=create: it sat at the
+  // bottom of Add at first, and the person it was built for could not find it.
+  { id: 'create', label: 'Create torrent', icon: MagnetIcon },
   { id: 'status', label: 'Torlink status', icon: DownloadIcon },
   { id: 'rent', label: 'Rent Out', icon: CreditCardIcon },
 ];
@@ -41,11 +45,14 @@ export function SeedboxTabs(): React.ReactElement {
   const { user } = useAuth();
   const tabs = LEGAL_MODE && user?.is_admin !== true ? TABS.filter((t) => t.id !== 'rent') : TABS;
 
-  // /seedboxes?tab=hosted (the "Rent by the GB" links, and the CoinPay return URL).
+  // /seedboxes?tab=hosted (the "Rent by the GB" links, and the CoinPay return URL),
+  // /seedboxes?tab=create, or any other tab by its id. A tab this visitor does
+  // not have (Rent Out for a non-admin) is ignored.
+  const tabIds = tabs.map((t) => t.id).join(',');
   useEffect(() => {
     const wanted = new URLSearchParams(window.location.search).get('tab');
-    if (wanted === 'hosted') setTab('hosted');
-  }, []);
+    if (wanted && tabIds.split(',').includes(wanted)) setTab(wanted as SeedboxTab);
+  }, [tabIds]);
 
   return (
     <div className="flex flex-col gap-6 lg:flex-row">
@@ -72,11 +79,18 @@ export function SeedboxTabs(): React.ReactElement {
         {tab === 'hosted' && <HostedSeedbox />}
         {tab === 'setup' && <SeedboxManager />}
         {tab === 'add' && (
-          <div className="space-y-6">
+          <div className="space-y-4">
             <AddTorrent />
-            <SeedMyFiles />
+            <p className="text-sm text-text-secondary">
+              No torrent yet, just files?{' '}
+              <button type="button" className="text-accent-primary hover:underline" onClick={() => setTab('create')}>
+                Create a torrent from files on this device
+              </button>
+              .
+            </p>
           </div>
         )}
+        {tab === 'create' && <SeedMyFiles />}
         {tab === 'status' && <TorlinkStatus />}
         {tab === 'rent' && <RentOut />}
       </div>
