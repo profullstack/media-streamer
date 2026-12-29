@@ -232,3 +232,76 @@ export function magnetFor({ infoHash, name, trackers, webseeds = [] }: TorrentSu
   for (const seed of webseeds) parts.push(`ws=${encodeURIComponent(seed)}`);
   return parts.join('&');
 }
+
+/** One file of a torrent: its path from the download folder down (the torrent's own name first), and its size. */
+export interface TorrentFileEntry {
+  path: string;
+  length: number;
+}
+
+export interface TorrentFileList {
+  name: string;
+  pieceLength: number;
+  totalBytes: number;
+  files: TorrentFileEntry[];
+}
+
+/**
+ * The files a v1 .torrent lists, in its own order, or null.
+ *
+ * `readTorrent` answers "which torrent is this"; listing it in the index needs
+ * "what is in it", and for a torrent made here a minute ago nobody but the
+ * .torrent can say: there is no swarm to ask. The same scan, one level deeper.
+ * A file's path is `name/segment/...` (just `name` for a single-file torrent),
+ * which is how a client lays it out on disk and how the index stores it.
+ */
+export function torrentFileList(bytes: Buffer): TorrentFileList | null {
+  if (bytes.length === 0 || bytes.length > MAX_TORRENT_BYTES) return null;
+  try {
+    for (const { key, start } of entries(bytes)) {
+      if (key !== 'info') continue;
+      let name = '';
+      let pieceLength: number | null = null;
+      let single: number | null = null;
+      const listed: { segments: string[]; length: number }[] = [];
+      let hasFiles = false;
+      for (const inner of entries(bytes, start)) {
+        if (inner.key === 'name') name = stringAt(bytes, inner.start, inner.end);
+        else if (inner.key === 'piece length') pieceLength = intAt(bytes, inner.start, inner.end);
+        else if (inner.key === 'length') single = intAt(bytes, inner.start, inner.end);
+        else if (inner.key === 'files' && bytes[inner.start] === LIST) {
+          hasFiles = true;
+          for (let cursor = inner.start + 1; bytes[cursor] !== END && cursor < inner.end; ) {
+            const fileEnd = spanEnd(bytes, cursor);
+            let length: number | null = null;
+            const segments: string[] = [];
+            for (const field of entries(bytes, cursor)) {
+              if (field.key === 'length') length = intAt(bytes, field.start, field.end);
+              else if (field.key === 'path' && bytes[field.start] === LIST) {
+                for (let at = field.start + 1; bytes[at] !== END && at < field.end; ) {
+                  const segmentEnd = spanEnd(bytes, at);
+                  segments.push(stringAt(bytes, at, segmentEnd));
+                  at = segmentEnd;
+                }
+              }
+            }
+            if (length === null || segments.length === 0) return null;
+            listed.push({ segments, length });
+            cursor = fileEnd;
+          }
+        }
+      }
+      if (!name || pieceLength === null || pieceLength <= 0) return null;
+      const files = hasFiles
+        ? listed.map((file) => ({ path: [name, ...file.segments].join('/'), length: file.length }))
+        : single !== null
+          ? [{ path: name, length: single }]
+          : [];
+      if (files.length === 0) return null;
+      return { name, pieceLength, totalBytes: files.reduce((total, file) => total + file.length, 0), files };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

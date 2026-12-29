@@ -102,6 +102,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const offsetParam = searchParams.get('offset');
   const pageParam = searchParams.get('page');
   const status = searchParams.get('status');
+  // ?seeded=1: only what our own seedboxes hold by upload (bt_torrents.seeded_here_at).
+  const seededOnly = searchParams.get('seeded') === '1';
   const sortByParam = searchParams.get('sortBy');
   const sortOrderParam = searchParams.get('sortOrder');
 
@@ -140,6 +142,11 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const validStatuses = ['pending', 'indexing', 'ready', 'error'] as const;
     if (status && validStatuses.includes(status as typeof validStatuses[number])) {
       query = query.eq('status', status as typeof validStatuses[number]);
+    }
+
+    if (seededOnly) {
+      // The column is newer than the generated types.
+      query = query.not('seeded_here_at' as never, 'is', null);
     }
 
     reqLogger.debug('Executing Supabase query');

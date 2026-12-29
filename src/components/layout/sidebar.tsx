@@ -63,6 +63,8 @@ const mainNavItems: NavItem[] = [
   { href: '/torrents', label: 'Torrents', icon: MagnetIcon },
   { href: '/seedboxes', label: 'Seedboxes', icon: DownloadIcon, requiresAuth: true },
   { href: '/swarm', label: 'Swarm Market', icon: MagnetIcon },
+  // What our own seedboxes hold by upload (src/app/seeded): open to every member.
+  { href: '/seeded', label: 'Seeded Here', icon: DownloadIcon, requiresAuth: true },
   { href: '/vod/manage', label: 'VOD Providers', icon: MovieIcon, requiresAuth: true },
   { href: '/news', label: 'News', icon: NewsIcon, requiresPaid: true },
   { href: '/finance', label: 'Finance', icon: FinanceIcon, requiresPaid: true },

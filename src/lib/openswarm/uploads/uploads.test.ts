@@ -80,6 +80,7 @@ async function world() {
   const memberPrivate = generatePrivateKey();
   const member: RequesterKey = { publicKey: publicKeyOf(memberPrivate), sign: (record) => signRecord(record, memberPrivate) };
   const keys = new Map([[OWNER, member.publicKey]]);
+  const indexed: { torrentBase64: string; accountId: string | null }[] = [];
 
   const service = createUploadService({
     hub: { getOffer: hub.getOffer, getAttestation: hub.getAttestation },
@@ -91,6 +92,9 @@ async function world() {
     isUp,
     now: () => new Date(),
     env: read,
+    indexSeeded: async (input) => {
+      indexed.push(input);
+    },
   });
 
   const seeder = createHouseSeeder({
@@ -151,7 +155,7 @@ async function world() {
   }
 
   const houseKey = publicKeyOf(housePrivate);
-  return { alpha, beta, pool, env, service, seeder, request, pay, sendAll, houseKey };
+  return { alpha, beta, pool, env, service, seeder, request, pay, sendAll, houseKey, indexed };
 }
 
 beforeEach(() => {
@@ -246,9 +250,13 @@ describe('an upload from the first byte to seeding', () => {
     expect(w.alpha.finishes).toEqual([{ hash: torrent.infoHash, seedTime: (30 * 24 + SEED_MARGIN_HOURS) * 3600 }]);
     expect((await supabaseUploadRepo.get(offerId))?.finishedAt).toBe(new Date(T0).toISOString());
 
+    // It is in the index as seeded here, with the .torrent it was posted with.
+    expect(w.indexed).toEqual([{ torrentBase64: toBase64(torrent.torrent), accountId: OWNER }]);
+
     // Asking again changes nothing, and it takes no more bytes.
     expect((await w.service.finish(OWNER, offerId)).state).toBe('seeding');
     expect(w.alpha.finishes).toHaveLength(1);
+    expect(w.indexed).toHaveLength(1);
     await expect(w.service.putChunk(OWNER, offerId, 0, 0, bytes(10))).rejects.toMatchObject({ status: 409 });
   });
 

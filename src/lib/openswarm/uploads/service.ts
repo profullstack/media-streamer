@@ -34,6 +34,7 @@ import { connectHost, processEnv, type EnvReader, type RentalHost } from '@/lib/
 import { supabaseRentalRepo, type RentalTorrent } from '@/lib/seedbox/rental/repository';
 import { TorlinkClient, type UploadAnswer, type UploadFile, type UploadListing } from '@/lib/seedbox/rental/torlink';
 import { magnetFor, readTorrent, torrentSizeBytes } from '@/lib/seedbox/torrent-file';
+import { indexSeededTorrent } from '@/lib/torrent-index/seeded-here';
 import { requesterPublicKey } from '../account-key';
 import { housePolicy } from '../house/policy';
 import { supabaseHouseRepo, type HouseLease } from '../house/repository';
@@ -83,6 +84,8 @@ export interface UploadDeps {
   isUp(host: RentalHost): Promise<boolean>;
   now(): Date;
   env: EnvReader;
+  /** List a torrent our seedbox now seeds in the index, marked "seeded by BitTorrented". */
+  indexSeeded?(input: { torrentBase64: string; accountId: string | null }): Promise<unknown>;
 }
 
 /** Why bytes cannot be sent right now. `code` is for the page's logic, `text` for the person. */
@@ -342,6 +345,13 @@ export function createUploadService(deps: UploadDeps) {
       const added = await client.uploadFinish(found.infohash, { seedTimeSeconds: leased?.seedTimeSeconds ?? Math.max(3600, untilEnd) });
       if (!added.ok) throw new HubError(hostRefusal(added), added.status === 409 ? 409 : 502);
       await repo.markFinished(found.offer.id, deps.now());
+      // A paid, public, signed request our own box now seeds: it goes in the
+      // index as seeded here. The upload stands whether or not the index takes it.
+      if (deps.indexSeeded && found.row) {
+        await deps.indexSeeded({ torrentBase64: found.row.torrentBase64, accountId }).catch((error: unknown) => {
+          console.error('[openswarm] could not index an uploaded torrent', error instanceof Error ? error.message : error);
+        });
+      }
     }
     return view(accountId, offerId);
   }
@@ -374,6 +384,7 @@ export function uploads(): UploadService {
       },
       now: () => new Date(),
       env: processEnv,
+      indexSeeded: indexSeededTorrent,
     });
   }
   return service;
