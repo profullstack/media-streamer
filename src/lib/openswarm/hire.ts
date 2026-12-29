@@ -25,11 +25,12 @@
  * this hub; here it is written from the member's description, because a
  * torrent somebody already made cannot have one added to it.
  */
-import { isValidMagnet } from '@/lib/seedbox';
 import { isCoinPayPaymentUrl } from '@/lib/seedbox/rental/checkout-url';
 import { processEnv, type EnvReader } from '@/lib/seedbox/rental/hosts';
 import { DMCA_CONTACT_EMAIL } from '@/lib/seedbox/rental/terms';
+import { toMagnet } from '@/lib/seedbox/magnet-input';
 import { parseMagnet } from '@/lib/seedbox/shares/magnet';
+import { lookupTorrent } from '@/lib/seedbox/torrent-lookup';
 import { MAX_TORRENT_BYTES, readTorrent, torrentSizeBytes } from '@/lib/seedbox/torrent-file';
 import { getCoinPayPortalClient } from '@/lib/coinpayportal/client';
 import type { CryptoBlockchain } from '@/lib/coinpayportal/types';
@@ -107,6 +108,8 @@ export interface HireDeps {
   now?: () => Date;
   /** The member's signing key. Defaults to their vault-sealed requester key. */
   keyFor?: (accountId: string) => Promise<RequesterKey>;
+  /** What the site knows about an infohash. Defaults to the index, the crawl and our seedboxes. */
+  lookup?: (infohash: string) => Promise<KnownTorrent | null>;
 }
 
 /** A request once the torrent has been read and every field checked. */
@@ -115,7 +118,8 @@ export interface HireRequest {
   name: string | null;
   sizeBytes: number;
   /** `torrent`: read from the file, exact. `declared`: the member's word, checked on the host. */
-  sizeFrom: 'torrent' | 'declared';
+  /** `torrent`: read from the file, exact. `index`: looked up by infohash. `declared`: the member's word. All are checked on the host. */
+  sizeFrom: 'torrent' | 'index' | 'declared';
   trackers: string[];
   description: string;
   basis: Basis;
@@ -172,10 +176,33 @@ function magnetTrackers(magnet: string): string[] {
   return out;
 }
 
+/** A torrent the site already knows: see src/lib/seedbox/torrent-lookup.ts. */
+export interface KnownTorrent {
+  infohash: string;
+  name: string | null;
+  sizeBytes: number;
+}
+
+/**
+ * Look up the torrent a request names, when it names one by magnet or hash.
+ * A .torrent file says its own size, so nothing is looked up for one. Null
+ * when the input names nothing or nobody knows the torrent.
+ */
+export async function knownTorrentFor(
+  body: unknown,
+  lookup: (infohash: string) => Promise<KnownTorrent | null> = lookupTorrent
+): Promise<KnownTorrent | null> {
+  const input = (body ?? {}) as Record<string, unknown>;
+  if (typeof input.torrent === 'string' && input.torrent.trim()) return null;
+  const pasted = toMagnet(input.magnet);
+  const infohash = pasted ? parseMagnet(pasted)?.infohash : null;
+  return infohash ? lookup(infohash).catch(() => null) : null;
+}
+
 /**
  * Read and check a request. Every refusal is a sentence the form can show.
  */
-export function readHireRequest(body: unknown): HireRequest {
+export function readHireRequest(body: unknown, known: KnownTorrent | null = null): HireRequest {
   const input = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
 
   if (input.visibility !== undefined && input.visibility !== 'public') {
@@ -209,12 +236,25 @@ export function readHireRequest(body: unknown): HireRequest {
     if (!torrent || size === null) throw new HubError('That file could not be read as a .torrent');
     request = { infohash: torrent.infoHash, name: torrent.name, sizeBytes: size, sizeFrom: 'torrent', trackers: cleanTrackers(torrent.trackers) };
   } else {
-    if (!isValidMagnet(input.magnet)) throw new HubError('Upload a .torrent or paste a magnet link');
-    const magnet = parseMagnet(input.magnet);
+    // A magnet link, or just the infohash: a hash is turned into a magnet here.
+    const pasted = toMagnet(input.magnet);
+    if (!pasted) throw new HubError('Upload a .torrent, or paste a magnet link or an infohash');
+    const magnet = parseMagnet(pasted);
     if (!magnet) throw new HubError('Could not read the infohash from that magnet link');
-    const size = Number(input.sizeBytes);
-    if (!Number.isSafeInteger(size) || size <= 0) throw new HubError('A magnet does not say how big the torrent is: give its size');
-    request = { infohash: magnet.infohash, name: magnet.name, sizeBytes: size, sizeFrom: 'declared', trackers: cleanTrackers(magnetTrackers(input.magnet)) };
+    // What we already know about this torrent beats what was typed: it is the
+    // size on record, not somebody's estimate. Only for the same torrent.
+    const looked = known && known.infohash === magnet.infohash ? known : null;
+    const size = looked ? looked.sizeBytes : Number(input.sizeBytes);
+    if (!Number.isSafeInteger(size) || size <= 0) {
+      throw new HubError('We could not find how big this torrent is, and a magnet or a hash does not say: give its size');
+    }
+    request = {
+      infohash: magnet.infohash,
+      name: magnet.name ?? looked?.name ?? null,
+      sizeBytes: size,
+      sizeFrom: looked ? 'index' : 'declared',
+      trackers: cleanTrackers(magnetTrackers(pasted)),
+    };
   }
   if (request.sizeBytes < MIN_HIRE_BYTES) throw new HubError('The smallest request is 1 MiB');
 
@@ -399,7 +439,7 @@ export async function postHire(
   deps: HireDeps = {}
 ): Promise<{ offerId: string; attestationId: string; quote: HireQuote; paymentUrl: string | null; paymentError: string | null }> {
   const env = deps.env ?? processEnv;
-  const asked = readHireRequest(body);
+  const asked = readHireRequest(body, await knownTorrentFor(body, deps.lookup));
   if ((body as { consent?: unknown } | null)?.consent !== true) throw new HubError('Agree to the terms of the claim before it is signed');
 
   // A locked vault stops here, before anything is registered.

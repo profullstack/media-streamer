@@ -286,7 +286,7 @@ export function HostedSeedbox(): React.ReactElement {
             <textarea
               value={magnet}
               onChange={(e) => setMagnet(e.target.value)}
-              placeholder="magnet:?xt=urn:btih:…"
+              placeholder="magnet:?xt=urn:btih:… or the 40 character hash on its own"
               rows={3}
               className="mt-3 w-full resize-y rounded-lg border border-border bg-bg-tertiary px-3 py-2 font-mono text-xs text-text-primary"
             />

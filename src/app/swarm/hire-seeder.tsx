@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { COINPAY_ORIGIN, isCoinPayPaymentUrl } from '@/lib/seedbox/rental/checkout-url';
 import { VaultText } from '@/components/vault-text';
+import { toMagnet } from '@/lib/seedbox/magnet-input';
 
 interface BasisChoice {
   basis: string;
@@ -29,7 +30,7 @@ interface Quote {
   infohash: string;
   name: string | null;
   sizeBytes: number;
-  sizeFrom: 'torrent' | 'declared';
+  sizeFrom: 'torrent' | 'index' | 'declared';
   days: number;
   priceUsdPerGibMonth: string;
   priceRaised: boolean;
@@ -126,11 +127,30 @@ function goToPayment(paymentUrl: string): void {
   window.location.assign(new URL(new URL(paymentUrl).pathname, COINPAY_ORIGIN).toString());
 }
 
+interface Known {
+  found: boolean;
+  infohash: string;
+  name?: string | null;
+  sizeBytes?: number;
+  fileCount?: number | null;
+  source?: 'index' | 'crawl' | 'seedbox';
+}
+
+const KNOWN_FROM: Record<string, string> = {
+  index: 'our index',
+  crawl: 'the DHT index',
+  seedbox: 'one of our seedboxes, which already holds it',
+};
+
 export function HireSeeder(): React.ReactElement {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [source, setSource] = useState<'torrent' | 'magnet'>('torrent');
   const [file, setFile] = useState<File | null>(null);
   const [magnet, setMagnet] = useState('');
+  // What the site already knows about the pasted magnet or hash (name, size),
+  // so the member is only asked for a size when nobody has it on record.
+  const [known, setKnown] = useState<Known | null>(null);
+  const [looking, setLooking] = useState(false);
   const [sizeValue, setSizeValue] = useState('');
   const [sizeUnit, setSizeUnit] = useState('GB');
   const [description, setDescription] = useState('');
@@ -167,8 +187,38 @@ export function HireSeeder(): React.ReactElement {
       if (!file) throw new Error('Choose a .torrent file');
       return { ...common, torrent: await readAsBase64(file) };
     }
+    // On record: the server looks the size up again itself, so none is sent.
+    if (known?.found) return { ...common, magnet: magnet.trim() };
     return { ...common, magnet: magnet.trim(), sizeBytes: Math.round(Number(sizeValue) * (UNITS[sizeUnit] ?? 0)) };
-  }, [source, file, magnet, sizeValue, sizeUnit, description, basis, license, days]);
+  }, [source, file, magnet, known, sizeValue, sizeUnit, description, basis, license, days]);
+
+  // Look the torrent up shortly after a magnet or a hash is pasted.
+  useEffect(() => {
+    setKnown(null);
+    if (source !== 'magnet' || !toMagnet(magnet)) {
+      setLooking(false);
+      return;
+    }
+    let cancelled = false;
+    setLooking(true);
+    const timer = setTimeout(() => {
+      fetch(`/api/openswarm/lookup?q=${encodeURIComponent(magnet.trim())}`, { cache: 'no-store' })
+        .then((res) => (res.ok ? (res.json() as Promise<Known>) : null))
+        .then((found) => {
+          if (!cancelled) setKnown(found);
+        })
+        .catch(() => {
+          // Could not ask: the size field stays, as it always was.
+        })
+        .finally(() => {
+          if (!cancelled) setLooking(false);
+        });
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [source, magnet]);
 
   const run = useCallback(async (key: string, work: () => Promise<string | void>) => {
     setBusy(key);
@@ -253,7 +303,7 @@ export function HireSeeder(): React.ReactElement {
                   edited();
                 }}
               />
-              A magnet link
+              A magnet link or an infohash
             </label>
           </div>
         </div>
@@ -279,50 +329,61 @@ export function HireSeeder(): React.ReactElement {
           <>
             <div className="sm:col-span-2">
               <label className={label} htmlFor="hire-magnet">
-                Magnet link
+                Magnet link or infohash
               </label>
               <input
                 id="hire-magnet"
                 className={`${field} mt-1`}
                 value={magnet}
-                placeholder="magnet:?xt=urn:btih:..."
+                placeholder="magnet:?xt=urn:btih:... or the 40 character hash on its own"
                 onChange={(event) => {
                   setMagnet(event.target.value);
                   edited();
                 }}
               />
             </div>
-            <div className="sm:col-span-2">
-              <label className={label} htmlFor="hire-size">
-                Size (a magnet does not say; a seeder that finds more than 5 percent over this fails the period)
-              </label>
-              <div className="mt-1 flex gap-2">
-                <input
-                  id="hire-size"
-                  className={field}
-                  inputMode="decimal"
-                  value={sizeValue}
-                  placeholder="4.7"
-                  onChange={(event) => {
-                    setSizeValue(event.target.value);
-                    edited();
-                  }}
-                />
-                <select
-                  aria-label="Size unit"
-                  className={`${field} w-24`}
-                  value={sizeUnit}
-                  onChange={(event) => {
-                    setSizeUnit(event.target.value);
-                    edited();
-                  }}
-                >
-                  {Object.keys(UNITS).map((unit) => (
-                    <option key={unit}>{unit}</option>
-                  ))}
-                </select>
+            {looking ? (
+              <p className="text-xs text-text-muted sm:col-span-2">Looking this torrent up…</p>
+            ) : known?.found ? (
+              <p className="text-sm text-text-secondary sm:col-span-2">
+                Found: <span className="text-text-primary">{known.name ?? 'an unnamed torrent'}</span>, {size(known.sizeBytes ?? 0)}
+                {known.fileCount ? `, ${known.fileCount} ${known.fileCount === 1 ? 'file' : 'files'}` : ''}. The size is from{' '}
+                {KNOWN_FROM[known.source ?? 'index']}, so you do not need to give it.
+              </p>
+            ) : (
+              <div className="sm:col-span-2">
+                <label className={label} htmlFor="hire-size">
+                  Size (we do not have this torrent on record, and a magnet or a hash does not say; a seeder that finds more
+                  than 5 percent over this fails the period)
+                </label>
+                <div className="mt-1 flex gap-2">
+                  <input
+                    id="hire-size"
+                    className={field}
+                    inputMode="decimal"
+                    value={sizeValue}
+                    placeholder="4.7"
+                    onChange={(event) => {
+                      setSizeValue(event.target.value);
+                      edited();
+                    }}
+                  />
+                  <select
+                    aria-label="Size unit"
+                    className={`${field} w-24`}
+                    value={sizeUnit}
+                    onChange={(event) => {
+                      setSizeUnit(event.target.value);
+                      edited();
+                    }}
+                  >
+                    {Object.keys(UNITS).map((unit) => (
+                      <option key={unit}>{unit}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
-            </div>
+            )}
           </>
         )}
 
@@ -435,7 +496,7 @@ export function HireSeeder(): React.ReactElement {
               <dt className="text-text-muted">Size</dt>
               <dd>
                 {size(quote.sizeBytes)}
-                {quote.sizeFrom === 'declared' ? ' (as you gave it)' : ''}
+                {quote.sizeFrom === 'declared' ? ' (as you gave it)' : quote.sizeFrom === 'index' ? ' (on record)' : ''}
               </dd>
             </div>
             <div>

@@ -15,19 +15,7 @@ vi.mock('@/lib/coinpayportal/client', () => ({ getCoinPayPortalClient: () => ({}
 import { VaultLockedError, isSealedValue } from '@/lib/vault';
 import { resetUnlockStoreForTests, unlockStore } from '@/lib/vault/unlock';
 import { requesterKeyFor, requesterPublicKey } from './account-key';
-import {
-  MIN_HIRE_BYTES,
-  OFFER_PAYMENT_TYPE,
-  chargeUsd,
-  checkoutOffer,
-  consentText,
-  handleOfferWebhook,
-  listMyRequests,
-  postHire,
-  quoteHire,
-  readHireRequest,
-  requestState,
-} from './hire';
+import { MIN_HIRE_BYTES, OFFER_PAYMENT_TYPE, chargeUsd, checkoutOffer, consentText, handleOfferWebhook, listMyRequests, postHire, quoteHire, readHireRequest, requestState, knownTorrentFor } from './hire';
 import { hirePriceFor } from './house/policy';
 import { recordId, verifiedBy, type SignedRecord } from './records';
 import * as hub from './service';
@@ -64,6 +52,8 @@ const env = (): undefined => undefined;
 function deps() {
   return {
     env,
+    // Nothing on record unless a test says so: the real lookup reads the index and our seedboxes.
+    lookup: async () => null,
     createPayment: async (params: { amount: number; metadata?: Record<string, string>; redirectUrl?: string; webhookUrl?: string }) => {
       const id = `pay-${payments.length + 1}`;
       payments.push({ id, ...params });
@@ -96,6 +86,41 @@ afterEach(() => {
 });
 
 describe('reading a request', () => {
+  it('takes a bare infohash and builds the magnet, with trackers a seeder can find the swarm on', () => {
+    const read = readHireRequest({ ...base, magnet: `  ${HASH.toUpperCase()} ` });
+    expect(read).toMatchObject({ infohash: HASH, sizeBytes: 2 * GIB, sizeFrom: 'declared', name: null });
+    expect(read.trackers.length).toBeGreaterThan(0);
+    expect(read.trackers.every((tracker) => /^(udp|https?):\/\//.test(tracker))).toBe(true);
+  });
+
+  it('uses what is on record for that torrent, and ignores a record for another one', () => {
+    const known = { infohash: HASH, name: 'On record', sizeBytes: 7 * GIB };
+    expect(readHireRequest({ ...base, magnet: HASH, sizeBytes: undefined }, known)).toMatchObject({ sizeBytes: 7 * GIB, sizeFrom: 'index', name: 'On record' });
+    // The magnet's own name wins over the record's.
+    expect(readHireRequest(base, known)).toMatchObject({ sizeBytes: 7 * GIB, sizeFrom: 'index', name: 'dataset' });
+    expect(readHireRequest(base, { ...known, infohash: 'b'.repeat(40) })).toMatchObject({ sizeBytes: 2 * GIB, sizeFrom: 'declared' });
+    expect(() => readHireRequest({ ...base, magnet: HASH, sizeBytes: undefined })).toThrow(/could not find how big this torrent is/);
+  });
+
+  it('looks a torrent up by magnet or hash, and never for an uploaded .torrent', async () => {
+    const asked: string[] = [];
+    const lookup = async (infohash: string) => {
+      asked.push(infohash);
+      return { infohash, name: null, sizeBytes: 9 };
+    };
+    expect(await knownTorrentFor({ magnet: HASH }, lookup)).toMatchObject({ infohash: HASH, sizeBytes: 9 });
+    expect(await knownTorrentFor({ magnet: base.magnet }, lookup)).toMatchObject({ infohash: HASH });
+    expect(await knownTorrentFor({ torrent: 'ZGF0YQ==', magnet: HASH }, lookup)).toBeNull();
+    expect(await knownTorrentFor({ magnet: 'nonsense' }, lookup)).toBeNull();
+    expect(asked).toEqual([HASH, HASH]);
+    // A lookup that fails is the same as nothing on record.
+    expect(
+      await knownTorrentFor({ magnet: HASH }, async () => {
+        throw new Error('down');
+      })
+    ).toBeNull();
+  });
+
   it('takes the exact size and infohash from a .torrent', () => {
     const request = readHireRequest({ ...base, magnet: undefined, sizeBytes: 1, torrent: TORRENT.toString('base64') });
     // The size in the file wins over anything typed beside it.
@@ -119,7 +144,7 @@ describe('reading a request', () => {
     expect(() => readHireRequest({ ...base, days: 366 })).toThrow(/1 to 365/);
     expect(() => readHireRequest({ ...base, description: '' })).toThrow(/what this is/);
     expect(() => readHireRequest({ ...base, basis: 'because' })).toThrow(/Choose a basis/);
-    expect(() => readHireRequest({ ...base, magnet: 'not a magnet' })).toThrow(/\.torrent or paste a magnet/);
+    expect(() => readHireRequest({ ...base, magnet: 'not a magnet' })).toThrow(/\.torrent, or paste a magnet link or an infohash/);
     expect(() => readHireRequest({ ...base, torrent: Buffer.from('not bencode').toString('base64') })).toThrow(/could not be read/);
   });
 
@@ -305,6 +330,14 @@ describe('posting a request', () => {
     expect(second.offerId).not.toBe(first.offerId);
     expect(second.quote.house.takes).toBe(true);
     expect(db.rows('openswarm_attestations')).toHaveLength(1);
+  });
+
+  it('posts a bare infohash at the size on record, whatever size was typed', async () => {
+    unlock(ALICE);
+    const known = { infohash: HASH, name: 'On record', sizeBytes: 5 * GIB };
+    const posted = await postHire(ALICE, { ...base, magnet: HASH, sizeBytes: 1, consent: true }, { ...deps(), lookup: async () => known });
+    expect(posted.quote).toMatchObject({ infohash: HASH, name: 'On record', sizeBytes: 5 * GIB, sizeFrom: 'index' });
+    expect(db.rows('openswarm_offers')[0]).toMatchObject({ size_bytes: 5 * GIB });
   });
 
   it('refuses a request no seeder will take, before anything is signed or charged', async () => {

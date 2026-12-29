@@ -16,7 +16,7 @@
 
 import { getCoinPayPortalClient } from '@/lib/coinpayportal/client';
 import type { CryptoBlockchain } from '@/lib/coinpayportal/types';
-import { isValidMagnet } from '@/lib/seedbox';
+import { toMagnet } from '@/lib/seedbox/magnet-input';
 import { safePathSegments } from '@/lib/seedbox/files';
 import { parseMagnet } from '@/lib/seedbox/shares/magnet';
 import { connectHost, processEnv, toPublicHost, type EnvReader, type PublicRentalHost, type RentalHost } from './hosts';
@@ -259,13 +259,15 @@ export function createRentalService(deps: RentalDeps) {
     if (!canAddTorrent(await repo.getBalance(userId))) {
       throw new RentalError('Your GB balance is used up. Buy more GB to add torrents.', 402);
     }
-    if (!isValidMagnet(magnetInput)) throw new RentalError('Paste a magnet link', 400);
-    const parsed = parseMagnet(magnetInput);
+    // A magnet link, or just the infohash (src/lib/seedbox/magnet-input.ts builds the magnet).
+    const magnet = toMagnet(magnetInput);
+    if (!magnet) throw new RentalError('Paste a magnet link or an infohash', 400);
+    const parsed = parseMagnet(magnet);
     if (!parsed) throw new RentalError('Could not read the infohash from that magnet link', 400);
     const host = await hostForTorrent(userId, parsed.infohash);
     const torlink = host ? client(host) : null;
     if (!host || !torlink) throw new RentalError('No seedbox capacity is open right now', 503);
-    const sent = await torlink.add(torlinkMagnet(magnetInput, parsed.infohash));
+    const sent = await torlink.add(torlinkMagnet(magnet, parsed.infohash));
     if (!sent.ok) throw new RentalError(sent.message, 502);
     const label = parsed.name ? parsed.name.slice(0, 200) : null;
     return repo.upsertTorrent({ userId, hostId: host.id, infohash: parsed.infohash, label });
