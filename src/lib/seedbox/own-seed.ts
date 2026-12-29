@@ -35,6 +35,7 @@
  * the same files gives the same infohash, which is how one is picked back up.
  */
 import { requireAdminUser } from '@/lib/admin';
+import { indexSeededTorrent } from '@/lib/torrent-index/seeded-here';
 import { loadAllSeedboxes, type LoadedSeedbox } from './account-config';
 import type { SeedboxHttpConfig } from './config';
 import { supabaseLocationRepo, type LocationRepo } from './locations';
@@ -86,6 +87,12 @@ export interface OwnSeedDeps {
   poolTargets(): Promise<SeedTarget[]>;
   torlink(target: SeedTarget): OwnSeedTorlink;
   locations: Pick<LocationRepo, 'put'>;
+  /**
+   * List a torrent one of OUR boxes now seeds in the index, marked "seeded by
+   * BitTorrented" (src/lib/torrent-index/seeded-here.ts). Only ever called for a
+   * pool host: a member's own box is not ours, and what is on it is not ours to list.
+   */
+  indexSeeded?(input: { torrentBase64: string; accountId: string | null }): Promise<unknown>;
 }
 
 /** One box and what it says about the torrent. */
@@ -281,6 +288,13 @@ export function createOwnSeedService(deps: OwnSeedDeps) {
         });
     }
 
+    if (chosen.kind === 'pool' && deps.indexSeeded) {
+      // The upload stands whether or not the index takes it.
+      await deps.indexSeeded({ torrentBase64: torrent.base64, accountId }).catch((error: unknown) => {
+        console.error('[seedbox] could not index a torrent seeded on the pool', error instanceof Error ? error.message : error);
+      });
+    }
+
     const listing = await client.uploadStatus(infohash);
     if (!listing.ok) throw new OwnSeedError(refusal(listing), 502);
     return toView(listing.value, chosen, torrent.trackers, await seedersOf(infohash, chosen, all));
@@ -311,6 +325,7 @@ export function ownSeed(): OwnSeedService {
       // The upload calls use only the add-API; the file server half is never asked.
       torlink: (target) => new TorlinkClient({ http: target.http, files: { baseUrl: target.http.baseUrl, auth: { kind: 'none' } } }, fetchImpl),
       locations: supabaseLocationRepo,
+      indexSeeded: indexSeededTorrent,
     });
   }
   return service;

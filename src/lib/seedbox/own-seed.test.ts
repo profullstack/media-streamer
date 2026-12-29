@@ -53,6 +53,7 @@ function world(options: { memberBoxes?: (LoadedSeedbox | null)[]; locked?: boole
   for (const host of [alpha, beta, gamma]) host.daemonSeedTimeMs = 2 * 3_600_000;
   const fetchImpl = poolFetch([alpha, beta, gamma]);
   const placed: { accountId: string; infohash: string; seedboxId: string; name: string | null }[] = [];
+  const indexed: { torrentBase64: string; accountId: string | null }[] = [];
   const boxes = options.memberBoxes ?? [box(BOX_A, 'Home box', alpha), box(BOX_B, 'Rack box', beta)];
   const service = createOwnSeedService({
     loadSeedboxes: async () => {
@@ -67,6 +68,9 @@ function world(options: { memberBoxes?: (LoadedSeedbox | null)[]; locked?: boole
         placed.push(location);
       },
     },
+    indexSeeded: async (input) => {
+      indexed.push(input);
+    },
   });
 
   async function sendAll(accountId: string, targetId: string, infohash: string): Promise<void> {
@@ -79,7 +83,7 @@ function world(options: { memberBoxes?: (LoadedSeedbox | null)[]; locked?: boole
       }
     }
   }
-  return { alpha, beta, gamma, service, placed, sendAll };
+  return { alpha, beta, gamma, service, placed, indexed, sendAll };
 }
 
 describe('whose boxes', () => {
@@ -143,6 +147,9 @@ describe('an upload to my own boxes', () => {
     }
     // The account's own list knows where its own boxes have it (the last one sent wins the single row).
     expect(w.placed.map((row) => row.seedboxId)).toEqual([BOX_A, BOX_B]);
+    // It went into the index as "seeded by BitTorrented" exactly once: when OUR pool host took it,
+    // not when the member's own two boxes did. Those are not ours, and not ours to list.
+    expect(w.indexed).toEqual([{ torrentBase64: base64, accountId: ADMIN }]);
   });
 
   it('gives a box that already had the torrent the limit, and starts it again', async () => {
@@ -159,6 +166,7 @@ describe('an upload to my own boxes', () => {
 
     const done = await w.service.finish(MEMBER, `own-${BOX_A}`, torrent.infoHash, base64);
     expect(done.state).toBe('seeding');
+    expect(w.indexed).toEqual([]);
     expect(w.alpha.seeds.get(torrent.infoHash)).toMatchObject({ status: 'seeding', seedTimeMs: 0 });
   });
 

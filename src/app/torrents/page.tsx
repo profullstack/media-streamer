@@ -76,6 +76,11 @@ export default function TorrentsPage(): React.ReactElement {
   const [hasMore, setHasMore] = useState(false);
   const [sortBy, setSortBy] = useState<SortBy>('date');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
+  // Only what our own seedboxes hold by upload (bt_torrents.seeded_here_at). /torrents?seeded=1 opens with it on.
+  const [seededOnly, setSeededOnly] = useState(false);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('seeded') === '1') setSeededOnly(true);
+  }, []);
   
   // Track last click time for double-click detection
   const lastClickRef = useRef<{ sortBy: SortBy; time: number } | null>(null);
@@ -95,6 +100,7 @@ export default function TorrentsPage(): React.ReactElement {
         sortBy,
         sortOrder,
       });
+      if (seededOnly) params.set('seeded', '1');
 
       const response = await fetch(`/api/torrents?${params.toString()}`);
       
@@ -124,12 +130,12 @@ export default function TorrentsPage(): React.ReactElement {
       setIsLoading(false);
       setIsLoadingMore(false);
     }
-  }, [sortBy, sortOrder]);
+  }, [sortBy, sortOrder, seededOnly]);
 
-  // Initial fetch and refetch when sort changes
+  // Initial fetch and refetch when sort or the filter changes
   useEffect(() => {
     fetchTorrents(1, false);
-  }, [sortBy, sortOrder]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sortBy, sortOrder, seededOnly]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Handle sort click
   const handleSort = useCallback((newSortBy: SortBy): void => {
@@ -219,6 +225,10 @@ export default function TorrentsPage(): React.ReactElement {
               </button>
             ))}
           </div>
+          <label className="ml-3 flex cursor-pointer items-center gap-1.5 text-xs text-text-secondary">
+            <input type="checkbox" checked={seededOnly} onChange={(event) => setSeededOnly(event.target.checked)} />
+            Seeded by BitTorrented
+          </label>
         </div>
 
         {/* Error message */}

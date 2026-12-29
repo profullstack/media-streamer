@@ -79,6 +79,11 @@ const ALLOWED = [
   '/vod',
   // live translated audio of what a member is already playing (src/lib/translate)
   '/api/translate',
+  // "Seeded by BitTorrented": only what our own boxes hold by upload, which is an admin's
+  // own files or a paid /swarm request under an open licence or in the public domain
+  // (src/lib/torrent-index/seeded-here.ts). Not the index: that stays off.
+  '/seeded',
+  '/api/seeded',
   // podcasts: publishers distribute these freely by RSS; we play their feeds
   '/podcasts',
   '/api/podcasts',
