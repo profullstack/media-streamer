@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import {
   buildProvisionScript,
@@ -12,6 +15,48 @@ import {
 import { execRemote } from './ssh-transport';
 
 vi.mock('./ssh-transport', () => ({ execRemote: vi.fn() }));
+
+/**
+ * Run a script that calls the installer's real stop_torlink, in a sandbox.
+ *
+ * stop_torlink disables and DELETES the torlink systemd units, asks pm2 and sudo
+ * to do the same, and kills every process on the machine whose command line
+ * matches "torlink". Run bare, this test did exactly that to whatever box ran
+ * the suite: on our own app host every commit (the pre-commit hook runs the
+ * suite) removed the live seedbox's units and killed any process with "torlink"
+ * in its path, other vitest workers included (found 2026-12-29).
+ *
+ * So: its own session, a throwaway HOME, no-op systemctl/sudo/pm2/loginctl, and
+ * a pgrep that only ever sees processes of this session.
+ */
+function runSandboxed(command: string[], input?: string): { stdout: string; stderr: string; status: number | null } {
+  const dir = mkdtempSync(join(tmpdir(), 'bt-sandbox-'));
+  try {
+    const bin = join(dir, 'bin');
+    const home = join(dir, 'home');
+    mkdirSync(bin);
+    mkdirSync(home);
+    const realPgrep = spawnSync('bash', ['-c', 'command -v pgrep'], { encoding: 'utf8' }).stdout.trim();
+    const stub = (name: string, body: string): void => {
+      writeFileSync(join(bin, name), `#!/bin/bash\n${body}\n`);
+      chmodSync(join(bin, name), 0o755);
+    };
+    for (const name of ['systemctl', 'pm2', 'loginctl', 'crontab']) stub(name, 'exit 0');
+    stub('sudo', 'exit 1');
+    // Only this session: the session id is this process's own (setsid below).
+    stub('pgrep', `exec "${realPgrep}" -s "$(ps -o sid= -p $$ | tr -d ' ')" "$@"`);
+    const r = spawnSync('setsid', ['-w', ...command], {
+      input,
+      encoding: 'utf8',
+      timeout: 30_000,
+      // Nothing of the caller's environment but PATH: no XDG_RUNTIME_DIR, no real HOME.
+      env: { PATH: `${bin}:${process.env.PATH ?? ''}`, HOME: home, USER: 'sandbox' } as unknown as NodeJS.ProcessEnv,
+    });
+    return { stdout: r.stdout ?? '', stderr: r.stderr ?? '', status: r.status };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 describe('seedbox provisioner', () => {
   describe('generateSeedboxToken', () => {
@@ -47,10 +92,50 @@ describe('seedbox provisioner', () => {
         'echo PARENT_SURVIVED',
       ].join('\n');
       // The parent's own command line carries "torlink", like `c0mpute plugin install torlink`.
-      const r = spawnSync('bash', ['-c', 'exec -a "c0mpute plugin install torlink" bash -s'], { input: body, encoding: 'utf8', timeout: 30_000 });
+      const r = runSandboxed(['bash', '-c', 'exec -a "c0mpute plugin install torlink" bash -s'], body);
       expect(r.stdout).toContain('STRAY_DEAD');
       expect(r.stdout).toContain('PARENT_SURVIVED');
       // As long as the shell above gets: walking a busy box's processes takes a while.
+    }, 35_000);
+
+    /**
+     * 2026-12-28: the installer saved as ~/.torlink-install.sh died at this step
+     * on four boxes. The wrapper pipes the body's output into a `while read`
+     * loop, and that loop is the saved script forked: its command line carries
+     * the file name, and it is a sibling of the body, not an ancestor.
+     */
+    it('stop_torlink spares the pipeline stage reading its own output', () => {
+      const fn = /stop_torlink\(\)\{[\s\S]*?\n\}/.exec(script)?.[0];
+      expect(fn).toBeTruthy();
+      const dir = mkdtempSync(join(tmpdir(), 'bt-inst-'));
+      try {
+        const body = join(dir, 'body.sh');
+        const wrapper = join(dir, 'torlink-install.sh');
+        writeFileSync(
+          body,
+          [
+            '(exec -a "node /x/torlnk/dist/cli.js serve" sleep 60) &',
+            'STRAY=$!',
+            'sleep 0.3',
+            fn!,
+            'stop_torlink',
+            'sleep 0.3',
+            'if kill -0 "$STRAY" 2>/dev/null; then echo STRAY_ALIVE; kill "$STRAY"; else echo STRAY_DEAD; fi',
+            'echo BODY_DONE',
+          ].join('\n')
+        );
+        writeFileSync(
+          wrapper,
+          `bash "${body}" 2>&1 | while IFS= read -r line; do echo "LINE:$line"; done\necho WRAPPER_DONE\n`
+        );
+        const r = runSandboxed(['bash', wrapper]);
+        // The reader lived to print the body's last line, and the stray still died.
+        expect(r.stdout).toContain('LINE:BODY_DONE');
+        expect(r.stdout).toContain('LINE:STRAY_DEAD');
+        expect(r.stdout).toContain('WRAPPER_DONE');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     }, 35_000);
 
     it('installs the torlink fork (with the concurrency cap) and enforces Node >= 22', () => {

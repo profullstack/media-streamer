@@ -379,13 +379,22 @@ stop_torlink(){
   # \`sudo ... torlink-install.sh\` and a saved script all carry "torlink" in their
   # command line, and a bare \`pkill -f\` killed them mid-install (2026-12-02: the
   # c0mpute plugin never finished, so it was never recorded as installed).
-  local ANC=" $$ " UP=$$ PID
+  local ANC=" $$ " UP=$$ PID PP
   while [ -n "\${UP:-}" ] && [ "\${UP:-0}" -gt 1 ] 2>/dev/null; do
     UP=$(ps -o ppid= -p "$UP" 2>/dev/null | tr -d ' ')
     [ -n "$UP" ] && ANC="$ANC$UP "
   done
   for PID in $(pgrep -f 'torli?nk' 2>/dev/null); do
     case "$ANC" in *" $PID "*) continue ;; esac
+    # Nor a subshell of that chain. The wrapper reads this script's output in a
+    # pipeline stage, which is the saved script forked: not an ancestor, but with
+    # the saved script's command line. Saved as anything-torlink.sh it was
+    # killed here, and the install died at this step on every box (2026-12-28).
+    # A fork has its parent's command line; a real daemon never does.
+    PP=$(ps -o ppid= -p "$PID" 2>/dev/null | tr -d ' ')
+    case "$ANC" in
+      *" $PP "*) [ "$(ps -o args= -p "$PID" 2>/dev/null)" = "$(ps -o args= -p "$PP" 2>/dev/null)" ] && continue ;;
+    esac
     kill "$PID" 2>/dev/null || sudo -n kill "$PID" 2>/dev/null || true
   done
 }
