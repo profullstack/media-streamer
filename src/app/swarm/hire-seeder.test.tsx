@@ -188,4 +188,45 @@ describe('the hire a seeder form', () => {
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(calls.some((call) => call.url.startsWith('/api/openswarm/lookup'))).toBe(false);
   });
+
+  it('makes a torrent from files on this device, and stays on the page to upload them once posted', async () => {
+    render(<HireSeeder />);
+    await screen.findByText('An unpaid one');
+    fireEvent.click(screen.getByLabelText('Files on this device'));
+    const data = new Uint8Array(300_000).fill(5);
+    fireEvent.change(screen.getByLabelText('Choose files'), { target: { files: [new File([data], 'talk.mp3')] } });
+    expect(await screen.findByText(/1 file, /)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Make the torrent' }));
+
+    // The magnet is there before anything is posted or uploaded.
+    const infohash = (await screen.findByText(/^Infohash: [0-9a-f]{40}$/)).textContent?.slice(10) as string;
+    expect(screen.getByText(new RegExp(`^magnet:\\?xt=urn:btih:${infohash}&dn=talk\\.mp3&tr=`))).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download the .torrent' })).toBeInTheDocument();
+    expect(calls.filter((call) => call.method !== 'GET')).toEqual([]);
+
+    fireEvent.change(screen.getByLabelText(/What it is/), { target: { value: 'A talk I gave' } });
+    fireEvent.change(screen.getByLabelText(/Licence/), { target: { value: 'CC-BY-4.0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Show the price' }));
+    await screen.findByText('$1.01');
+    const quoted = calls.find((call) => call.method === 'POST');
+    // The request carries the .torrent itself, so its size is a fact and the seedbox can be handed it.
+    const torrent = Buffer.from(String(quoted?.body.torrent), 'base64').toString('latin1');
+    expect(torrent.startsWith('d8:announce')).toBe(true);
+    expect(torrent).toContain('4:name8:talk.mp3');
+    expect(torrent).toContain('6:lengthi300000e');
+
+    answer = (url) =>
+      url.includes('/uploads/')
+        ? Response.json({ error: 'no such offer' }, { status: 404 })
+        : Response.json({ offerId: 'sha256:new', paymentUrl: 'https://coinpayportal.com/pay/abc', paymentError: null }, { status: 201 });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Sign and go to payment' }));
+
+    // It does not leave: the payment opens in another tab and the files stay in this one.
+    const pay = await screen.findByRole('link', { name: /Pay for it/ });
+    expect(pay).toHaveAttribute('href', 'https://coinpayportal.com/pay/abc');
+    expect(pay).toHaveAttribute('target', '_blank');
+    expect(assign).not.toHaveBeenCalled();
+    await waitFor(() => expect(calls.some((call) => call.url === '/api/openswarm/uploads/sha256%3Anew')).toBe(true));
+  });
 });

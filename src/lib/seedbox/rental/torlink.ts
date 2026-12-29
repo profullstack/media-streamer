@@ -60,6 +60,50 @@ export interface SizedTree {
   truncated: boolean;
 }
 
+/** One file of an upload as the host sees it. `path` is relative to its download folder. */
+export interface UploadFile {
+  index: number;
+  path: string;
+  length: number;
+  /** Bytes of it on the host's disk. */
+  have: number;
+}
+
+/**
+ * Where an upload stands on a host. `open`: it takes bytes. `checking`: the torrent was
+ * added and the host is hashing what it holds. `seeding`: every piece checked out.
+ */
+export interface UploadListing {
+  infohash: string;
+  name: string;
+  totalBytes: number;
+  state: 'open' | 'checking' | 'seeding';
+  /** 0 to 100 while checking. */
+  progress: number;
+  files: UploadFile[];
+}
+
+/** `status` 0 means the host did not answer at all. */
+export type UploadAnswer<T> = { ok: true; value: T } | { ok: false; status: number; error: string; have?: number };
+
+function toListing(body: Record<string, unknown>): UploadListing | null {
+  if (typeof body.infoHash !== 'string' || !Array.isArray(body.files)) return null;
+  const files: UploadFile[] = [];
+  for (const raw of body.files as Record<string, unknown>[]) {
+    if (typeof raw?.index !== 'number' || typeof raw.path !== 'string' || typeof raw.length !== 'number') return null;
+    files.push({ index: raw.index, path: raw.path, length: raw.length, have: typeof raw.have === 'number' ? raw.have : 0 });
+  }
+  const state = body.state === 'checking' || body.state === 'seeding' ? body.state : 'open';
+  return {
+    infohash: body.infoHash.toLowerCase(),
+    name: typeof body.name === 'string' ? body.name : '',
+    totalBytes: typeof body.totalBytes === 'number' ? body.totalBytes : files.reduce((total, file) => total + file.length, 0),
+    state,
+    progress: typeof body.progress === 'number' ? Math.max(0, Math.min(100, body.progress)) : state === 'seeding' ? 100 : 0,
+    files,
+  };
+}
+
 const MAX_DEPTH = 10;
 const MAX_ENTRIES = 10_000;
 
@@ -290,6 +334,94 @@ export class TorlinkClient {
       }
     }
     return true;
+  }
+
+  /**
+   * The upload API (@profullstack/torlink 1.13.1): the one way bytes reach a host
+   * other than from a swarm. A torrent made a minute ago in somebody's browser has no
+   * swarm, so the host is handed the .torrent, then the files, then told to add the
+   * torrent over them: it checks every piece against what is on its disk and seeds.
+   *
+   *   POST /upload {torrent}                 register (again is fine); the listing below
+   *   PUT  /upload/<hash>/<index>?offset=n   bytes of one file, never past a hole
+   *   POST /upload/<hash>/finish {seedTime?} add it over the files; 409 while any is short
+   *
+   * A daemon older than that answers 404 to all of it, which is reported as such.
+   */
+  async uploadOpen(torrentBase64: string): Promise<UploadAnswer<UploadListing>> {
+    return this.uploadCall('/upload', { method: 'POST', json: { torrent: torrentBase64 }, timeoutMs: 20000 }, (body) =>
+      toListing(body)
+    );
+  }
+
+  /** Where a registered upload stands; 404 when the host does not know the torrent (or is too old to). */
+  async uploadStatus(infohash: string): Promise<UploadAnswer<UploadListing>> {
+    return this.uploadCall(`/upload/${infohash}`, { method: 'GET', timeoutMs: 8000 }, (body) => toListing(body));
+  }
+
+  /**
+   * Forget an upload that was never added and delete what was sent of it. The host
+   * refuses (409) while the torrent is in its queue: that copy is `control delete`'s.
+   * True when nothing of it is left either way.
+   */
+  async uploadDiscard(infohash: string): Promise<boolean> {
+    const answer = await this.uploadCall(`/upload/${infohash}`, { method: 'DELETE', timeoutMs: 15000 }, () => ({}));
+    return answer.ok || answer.status === 404;
+  }
+
+  /** Write `bytes` at `offset` of file `index`. On a refusal `have` says how much of the file the host holds. */
+  async uploadPut(infohash: string, index: number, offset: number, bytes: ArrayBuffer): Promise<UploadAnswer<{ have: number }>> {
+    return this.uploadCall(
+      `/upload/${infohash}/${index}?offset=${offset}`,
+      { method: 'PUT', bytes, timeoutMs: 120000 },
+      (body) => (typeof body.have === 'number' ? { have: body.have } : null)
+    );
+  }
+
+  /** Add the torrent over the uploaded files. `outcome` is `added`, or `duplicate` when the host had already finished it. */
+  async uploadFinish(infohash: string, options: { seedTimeSeconds?: number } = {}): Promise<UploadAnswer<{ outcome: string }>> {
+    const seedTime = seedTimeField(options.seedTimeSeconds);
+    return this.uploadCall(
+      `/upload/${infohash}/finish`,
+      { method: 'POST', json: seedTime === undefined ? {} : { seedTime }, timeoutMs: 30000 },
+      (body) => ({ outcome: typeof body.outcome === 'string' ? body.outcome : 'added' })
+    );
+  }
+
+  private async uploadCall<T>(
+    path: string,
+    request: { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; json?: unknown; bytes?: ArrayBuffer; timeoutMs: number },
+    read: (body: Record<string, unknown>) => T | null
+  ): Promise<UploadAnswer<T>> {
+    const t = withTimeout(request.timeoutMs);
+    const hasBody = request.method === 'POST' || request.method === 'PUT';
+    try {
+      const res = await this.fetchImpl(`${this.conn.http.baseUrl}${path}`, {
+        method: request.method,
+        headers: {
+          ...(hasBody ? { 'Content-Type': request.bytes ? 'application/octet-stream' : 'application/json' } : {}),
+          ...buildAuthHeaders(this.conn.http),
+        },
+        ...(hasBody ? { body: request.bytes ?? JSON.stringify(request.json ?? {}) } : {}),
+        signal: t.signal,
+        cache: 'no-store',
+      });
+      const body = ((await res.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+      if (!res.ok) {
+        return {
+          ok: false,
+          status: res.status,
+          error: typeof body.error === 'string' ? body.error : `the seedbox answered ${res.status}`,
+          ...(typeof body.have === 'number' ? { have: body.have } : {}),
+        };
+      }
+      const value = read(body);
+      return value === null ? { ok: false, status: 502, error: 'the seedbox answered with something unreadable' } : { ok: true, value };
+    } catch {
+      return { ok: false, status: 0, error: 'the seedbox could not be reached' };
+    } finally {
+      t.done();
+    }
   }
 
   /** Fetch one file (or a Range of it) under a torrent's top entry. */

@@ -14,6 +14,7 @@ import { getAttestation, getOffer } from '@/lib/openswarm/service';
 import { readmeSummary, renderReadme } from '@/lib/openswarm/markdown';
 import { loadOfferStats } from '@/lib/openswarm/stats';
 import { SeedingPanel } from './seeding-panel';
+import { UploadFiles } from '../upload-files';
 // Where notices go. The link used to point at /contact, which legal mode answers 410.
 import { DMCA_CONTACT_EMAIL } from '@/lib/seedbox/rental/terms';
 
@@ -109,6 +110,9 @@ export default async function SwarmPage({ params }: { params: Promise<{ id: stri
         </header>
 
         {stats ? <SeedingPanel stats={stats} now={now} /> : null}
+
+        {/* For the request's owner only; it renders nothing for anyone else (./upload-files.tsx). */}
+        {attestation.subject.infohashV1 ? <UploadFiles offerId={offer.id} /> : null}
 
         <article
           className="prose prose-invert max-w-none rounded-lg border border-border-subtle bg-bg-secondary p-5 text-text-secondary [&_a]:text-accent-primary [&_code]:text-text-primary [&_h2]:text-text-primary [&_h3]:text-text-primary [&_strong]:text-text-primary [&_table]:w-full [&_td]:border-b [&_td]:border-border-subtle [&_td]:py-1 [&_th]:border-b [&_th]:border-border-subtle [&_th]:py-1 [&_th]:text-left"

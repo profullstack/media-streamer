@@ -57,6 +57,7 @@ import {
   type RequesterOffer,
 } from './service';
 import { BASES, type Basis } from './types';
+import { supabaseUploadRepo } from './uploads/repository';
 
 /** The `metadata.type` an offer's CoinPay payment carries (src/lib/coinpayportal/grant-webhooks.ts). */
 export const OFFER_PAYMENT_TYPE = 'pay2seed_offer';
@@ -117,7 +118,16 @@ export interface HireDeps {
   keyFor?: (accountId: string) => Promise<RequesterKey>;
   /** What the site knows about an infohash. Defaults to the index, the crawl and our seedboxes. */
   lookup?: (infohash: string) => Promise<KnownTorrent | null>;
+  /** Keep the .torrent a request was posted with. Defaults to the uploads table. */
+  keepTorrent?: (row: { offerId: string; infohash: string; accountId: string; torrentBase64: string }) => Promise<void>;
 }
+
+/**
+ * The largest .torrent kept with a request: what a seedbox can be handed
+ * (./uploads/service.ts MAX_UPLOAD_TORRENT_BYTES; not imported, because that
+ * module reaches the hosts and this one must stay loadable without them).
+ */
+const KEEP_TORRENT_BYTES = 700 * 1024;
 
 /** A request once the torrent has been read and every field checked. */
 export interface HireRequest {
@@ -514,6 +524,26 @@ export async function postHire(
     key.publicKey,
     { sign: key.sign }
   );
+
+  // A request posted with its .torrent keeps it, so the member can upload the
+  // files to the seedbox instead of waiting on a swarm that may be nobody: a
+  // torrent made on this device a minute ago has no other source
+  // (./uploads/service.ts). Failing to keep it costs only that way in, so it
+  // never fails the request.
+  const posted = (body as { torrent?: unknown } | null)?.torrent;
+  if (typeof posted === 'string' && posted.trim()) {
+    const bytes = Buffer.from(posted, 'base64');
+    if (bytes.length <= KEEP_TORRENT_BYTES) {
+      await (deps.keepTorrent ?? ((row) => supabaseUploadRepo.save(row)))({
+        offerId: offer.id,
+        infohash: request.infohash,
+        accountId,
+        torrentBase64: bytes.toString('base64'),
+      }).catch((error: unknown) => {
+        console.error('[openswarm] could not keep the .torrent for an offer', offer.id, error instanceof Error ? error.message : error);
+      });
+    }
+  }
 
   // The request exists from here. A payment page that cannot be made is not a
   // reason to lose it: the member pays from their list when CoinPay is back.

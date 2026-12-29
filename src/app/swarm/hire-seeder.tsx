@@ -4,20 +4,31 @@
  * /swarm: hire a seeder.
  *
  * The way a person posts to the market. Name a torrent you may share (a
- * .torrent, or a magnet and its size), say on what basis and for how long, read
- * the price, agree, and pay. The server signs the claim and the offer with the
+ * .torrent, a magnet and its size, or files on this device that a torrent is
+ * made from right here), say on what basis and for how long, read the price,
+ * agree, and pay. The server signs the claim and the offer with the
  * member's own key, which is sealed in their key vault, so a locked vault is
  * answered here with a link to unlock it.
  *
  * Everything goes through /api/openswarm/hire. Nothing is committed by asking
  * for a quote, and the quote says before any money moves whether our own
  * seedboxes would take the request.
+ *
+ * Files on this device are the one source with no swarm behind it: the torrent
+ * is made in the browser (src/lib/torrent-create), so nobody else has the data.
+ * A request posted that way does not leave the page for the payment. The
+ * payment opens in another tab and the files upload from this one as soon as
+ * it settles (./upload-files.tsx).
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { COINPAY_ORIGIN, isCoinPayPaymentUrl } from '@/lib/seedbox/rental/checkout-url';
 import { VaultText } from '@/components/vault-text';
-import { toMagnet } from '@/lib/seedbox/magnet-input';
+import { DEFAULT_MAGNET_TRACKERS, toMagnet } from '@/lib/seedbox/magnet-input';
+import { CopyMagnetButton } from '@/components/torrents/copy-magnet-button';
+import { createTorrent, toBase64, type CreatedTorrent } from '@/lib/torrent-create/create';
+import { pickedFrom, sourcesFrom, type Picked } from '@/lib/torrent-create/select';
+import { UploadFiles } from './upload-files';
 
 interface BasisChoice {
   basis: string;
@@ -122,9 +133,25 @@ async function json<T>(res: Response): Promise<T> {
 }
 
 /** Only ever CoinPay's own payment page, rebuilt from its path on the fixed origin. */
-function goToPayment(paymentUrl: string): void {
+function paymentHref(paymentUrl: string): string {
   if (!isCoinPayPaymentUrl(paymentUrl)) throw new Error('Checkout is not available right now');
-  window.location.assign(new URL(new URL(paymentUrl).pathname, COINPAY_ORIGIN).toString());
+  return new URL(new URL(paymentUrl).pathname, COINPAY_ORIGIN).toString();
+}
+
+function goToPayment(paymentUrl: string): void {
+  window.location.assign(paymentHref(paymentUrl));
+}
+
+/** Hand the browser a file it made itself. */
+function saveFile(bytes: Uint8Array, name: string): void {
+  const url = URL.createObjectURL(new Blob([bytes as unknown as BlobPart], { type: 'application/x-bittorrent' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 interface Known {
@@ -144,8 +171,16 @@ const KNOWN_FROM: Record<string, string> = {
 
 export function HireSeeder(): React.ReactElement {
   const [overview, setOverview] = useState<Overview | null>(null);
-  const [source, setSource] = useState<'torrent' | 'magnet'>('torrent');
+  const [source, setSource] = useState<'torrent' | 'magnet' | 'files'>('torrent');
   const [file, setFile] = useState<File | null>(null);
+  // Files on this device: what was picked, what the torrent will be called, and the torrent once it is made.
+  const [localFiles, setLocalFiles] = useState<Picked[]>([]);
+  const [torrentName, setTorrentName] = useState('');
+  const [made, setMade] = useState<CreatedTorrent | null>(null);
+  const [hashing, setHashing] = useState<{ done: number; total: number } | null>(null);
+  const hashStop = useRef<AbortController | null>(null);
+  // A request just posted from local files: its payment page and the files to send once it is paid.
+  const [posted, setPosted] = useState<{ offerId: string; payHref: string | null; files: Picked[] } | null>(null);
   const [magnet, setMagnet] = useState('');
   // What the site already knows about the pasted magnet or hash (name, size),
   // so the member is only asked for a size when nobody has it on record.
@@ -187,10 +222,26 @@ export function HireSeeder(): React.ReactElement {
       if (!file) throw new Error('Choose a .torrent file');
       return { ...common, torrent: await readAsBase64(file) };
     }
+    if (source === 'files') {
+      if (!made) throw new Error('Make the torrent from your files first');
+      return { ...common, torrent: toBase64(made.torrent) };
+    }
     // On record: the server looks the size up again itself, so none is sent.
     if (known?.found) return { ...common, magnet: magnet.trim() };
     return { ...common, magnet: magnet.trim(), sizeBytes: Math.round(Number(sizeValue) * (UNITS[sizeUnit] ?? 0)) };
-  }, [source, file, magnet, known, sizeValue, sizeUnit, description, basis, license, days]);
+  }, [source, file, made, magnet, known, sizeValue, sizeUnit, description, basis, license, days]);
+
+  const selection = sourcesFrom(localFiles);
+
+  /** A new selection: the torrent made from the old one no longer describes it. */
+  const pickLocal = (files: Iterable<File>): void => {
+    hashStop.current?.abort();
+    const next = pickedFrom(files);
+    setLocalFiles(next);
+    setTorrentName(sourcesFrom(next).suggestedName);
+    setMade(null);
+    edited();
+  };
 
   // Look the torrent up shortly after a magnet or a hash is pasted.
   useEffect(() => {
@@ -242,12 +293,49 @@ export function HireSeeder(): React.ReactElement {
       setQuote(body.quote);
     });
 
+  const makeTorrent = () =>
+    run('make', async () => {
+      const control = new AbortController();
+      hashStop.current = control;
+      setMade(null);
+      edited();
+      setHashing({ done: 0, total: selection.totalBytes });
+      try {
+        let shown = 0;
+        const torrent = await createTorrent(selection.sources, {
+          name: selection.single ? selection.suggestedName : torrentName,
+          trackers: DEFAULT_MAGNET_TRACKERS,
+          createdBy: 'BitTorrented',
+          creationDate: Date.now() / 1000,
+          signal: control.signal,
+          // A re-render per piece would cost more than the hashing.
+          onProgress: (done, total) => {
+            const now = Date.now();
+            if (done === total || now - shown > 200) {
+              shown = now;
+              setHashing({ done, total });
+            }
+          },
+        });
+        setMade(torrent);
+      } finally {
+        setHashing(null);
+      }
+    });
+
   const submit = () =>
     run('submit', async () => {
-      const body = await json<{ paymentUrl: string | null; paymentError: string | null }>(await post({ ...(await request()), consent: agree }));
+      const body = await json<{ offerId: string; paymentUrl: string | null; paymentError: string | null }>(
+        await post({ ...(await request()), consent: agree })
+      );
       await load();
       setQuote(null);
       setAgree(false);
+      if (source === 'files') {
+        // Stay here: leaving for the payment page would drop the files this tab holds.
+        setPosted({ offerId: body.offerId, payHref: body.paymentUrl ? paymentHref(body.paymentUrl) : null, files: localFiles });
+        return;
+      }
       if (!body.paymentUrl) return `Your request is saved, but the payment page could not be opened (${body.paymentError ?? 'try again'}). Pay for it from the list below.`;
       goToPayment(body.paymentUrl);
     });
@@ -305,6 +393,18 @@ export function HireSeeder(): React.ReactElement {
               />
               A magnet link or an infohash
             </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="radio"
+                name="hire-source"
+                checked={source === 'files'}
+                onChange={() => {
+                  setSource('files');
+                  edited();
+                }}
+              />
+              Files on this device
+            </label>
           </div>
         </div>
 
@@ -324,6 +424,99 @@ export function HireSeeder(): React.ReactElement {
                 edited();
               }}
             />
+          </div>
+        ) : source === 'files' ? (
+          <div className="space-y-3 sm:col-span-2">
+            <p className="text-xs text-text-muted">
+              A torrent is made from the files right here in your browser, which gives you its magnet link straight away. Nothing
+              is uploaded to make it. Once the request is paid, the files are sent to our seedbox, which seeds them.
+            </p>
+            <div className="flex flex-wrap gap-4">
+              <div>
+                <label className={label} htmlFor="hire-local-files">
+                  Choose files
+                </label>
+                <input
+                  id="hire-local-files"
+                  type="file"
+                  multiple
+                  className="mt-1 block text-sm text-text-secondary"
+                  onChange={(event) => pickLocal(event.target.files ?? [])}
+                />
+              </div>
+              <div>
+                <label className={label} htmlFor="hire-local-folder">
+                  Or a whole folder
+                </label>
+                <input
+                  id="hire-local-folder"
+                  type="file"
+                  multiple
+                  className="mt-1 block text-sm text-text-secondary"
+                  {...({ webkitdirectory: '' } as Record<string, string>)}
+                  onChange={(event) => pickLocal(event.target.files ?? [])}
+                />
+              </div>
+            </div>
+            {localFiles.length > 0 ? (
+              <>
+                <p className="text-sm text-text-secondary">
+                  {localFiles.length} {localFiles.length === 1 ? 'file' : 'files'}, {size(selection.totalBytes)}.
+                </p>
+                {selection.single ? null : (
+                  <div>
+                    <label className={label} htmlFor="hire-torrent-name">
+                      Name of the torrent (the folder people get)
+                    </label>
+                    <input
+                      id="hire-torrent-name"
+                      className={`${field} mt-1`}
+                      maxLength={200}
+                      value={torrentName}
+                      onChange={(event) => {
+                        setTorrentName(event.target.value);
+                        setMade(null);
+                        edited();
+                      }}
+                    />
+                  </div>
+                )}
+                {hashing ? (
+                  <div>
+                    <p className="text-xs text-text-muted" role="status">
+                      Reading your files: {hashing.total > 0 ? Math.floor((hashing.done / hashing.total) * 100) : 0} percent of{' '}
+                      {size(hashing.total)}
+                    </p>
+                    <button type="button" className={`${secondary} mt-2`} onClick={() => hashStop.current?.abort()}>
+                      Stop
+                    </button>
+                  </div>
+                ) : made ? null : (
+                  <button type="button" className={secondary} disabled={busy !== null} onClick={makeTorrent}>
+                    Make the torrent
+                  </button>
+                )}
+              </>
+            ) : null}
+            {made ? (
+              <div className="rounded-lg border border-border-subtle bg-bg-primary p-3 text-sm text-text-secondary">
+                <p className="text-text-primary">
+                  {made.name}: {made.files.length} {made.files.length === 1 ? 'file' : 'files'}, {size(made.totalBytes)}
+                </p>
+                <p className="mt-1 break-all text-xs text-text-muted">Infohash: {made.infoHash}</p>
+                <p className="mt-1 break-all text-xs text-text-muted">{made.magnet}</p>
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  <CopyMagnetButton magnetUri={made.magnet} />
+                  <button type="button" className={secondary} onClick={() => saveFile(made.torrent, `${made.name}.torrent`)}>
+                    Download the .torrent
+                  </button>
+                </div>
+                <p className="mt-2 text-xs text-text-muted">
+                  The link works once somebody seeds the files: you, in your own client with the .torrent, or our seedbox when you
+                  post and pay for the request below.
+                </p>
+              </div>
+            ) : null}
           </div>
         ) : (
           <>
@@ -557,6 +750,24 @@ export function HireSeeder(): React.ReactElement {
         </p>
       ) : null}
 
+      {posted ? (
+        <div className="mt-4 space-y-3 rounded-lg border border-border-subtle bg-bg-primary p-4 text-sm text-text-secondary">
+          <p className="font-medium text-text-primary">Your request is posted. Two things are left.</p>
+          <p>
+            1.{' '}
+            {posted.payHref ? (
+              <a href={posted.payHref} target="_blank" rel="noreferrer" className="text-accent-primary hover:underline">
+                Pay for it (opens in a new tab)
+              </a>
+            ) : (
+              'Pay for it from the list below (the payment page could not be opened just now).'
+            )}
+          </p>
+          <p>2. Keep this tab open. Your files start uploading to our seedbox as soon as the payment settles.</p>
+          <UploadFiles offerId={posted.offerId} initialFiles={posted.files} autoStart />
+        </div>
+      ) : null}
+
       <h3 className="mt-6 text-sm font-medium text-text-primary">Your requests</h3>
       {overview && overview.requests.length ? (
         <ul className="mt-2 space-y-2">
@@ -568,6 +779,14 @@ export function HireSeeder(): React.ReactElement {
                 </a>
                 <p className="text-xs text-text-muted">
                   {size(mine.sizeBytes)} for {mine.days} days. {stateText(mine)}
+                  {mine.state === 'listed' || mine.state === 'waiting' ? (
+                    <>
+                      {' '}
+                      <a href={`/swarm/${encodeURIComponent(mine.offerId)}#upload`} className="text-accent-primary hover:underline">
+                        Made it yourself? Upload the files.
+                      </a>
+                    </>
+                  ) : null}
                 </p>
               </div>
               {mine.state === 'unpaid' ? (

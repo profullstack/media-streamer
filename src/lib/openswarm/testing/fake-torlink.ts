@@ -9,11 +9,65 @@
  * torlink daemon that runs on the machine the tests run on.
  */
 import type { RentalHost } from '@/lib/seedbox/rental/hosts';
+import { readTorrent } from '@/lib/seedbox/torrent-file';
 
 export const ADD_TOKEN = 'add-token';
 export const FILES_TOKEN = 'files-token';
 
 type Entry = number | Record<string, number>;
+
+/** One upload a host was handed: the torrent's files and how much of each has arrived. */
+export interface FakeUpload {
+  name: string;
+  files: { path: string; length: number; have: number }[];
+}
+
+/**
+ * Just enough bencode to read a torrent's name and file list, which is what the
+ * real daemon gets from parse-torrent. Strings are read as UTF-8 except the
+ * piece hashes, which nothing here looks at.
+ */
+function decode(buf: Buffer, at = 0): { value: unknown; end: number } {
+  const byte = String.fromCharCode(buf[at] as number);
+  if (byte === 'i') {
+    const end = buf.indexOf(0x65, at);
+    return { value: Number(buf.toString('ascii', at + 1, end)), end: end + 1 };
+  }
+  if (byte === 'l' || byte === 'd') {
+    const items: unknown[] = [];
+    let cursor = at + 1;
+    while (buf[cursor] !== 0x65) {
+      const next = decode(buf, cursor);
+      items.push(next.value);
+      cursor = next.end;
+    }
+    if (byte === 'l') return { value: items, end: cursor + 1 };
+    const dict: Record<string, unknown> = {};
+    for (let i = 0; i < items.length; i += 2) dict[String(items[i])] = items[i + 1];
+    return { value: dict, end: cursor + 1 };
+  }
+  const colon = buf.indexOf(0x3a, at);
+  const length = Number(buf.toString('ascii', at, colon));
+  return { value: buf.toString('utf8', colon + 1, colon + 1 + length), end: colon + 1 + length };
+}
+
+/** The files of a .torrent as a host lists them: paths under its download folder. */
+export function torrentFiles(torrentBase64: string): { name: string; files: { path: string; length: number }[] } | null {
+  try {
+    const meta = decode(Buffer.from(torrentBase64, 'base64')).value as { info?: Record<string, unknown> };
+    const info = meta.info;
+    if (!info || typeof info.name !== 'string') return null;
+    if (Array.isArray(info.files)) {
+      return {
+        name: info.name,
+        files: (info.files as { length: number; path: string[] }[]).map((file) => ({ path: [info.name, ...file.path].join('/'), length: file.length })),
+      };
+    }
+    return { name: info.name, files: [{ path: info.name, length: Number(info.length) }] };
+  } catch {
+    return null;
+  }
+}
 
 export class FakeHost {
   up = true;
@@ -42,6 +96,14 @@ export class FakeHost {
   stuck = false;
   /** Bytes every seed reports as uploaded. */
   uploaded = 0;
+  /** Uploads registered with POST /upload, by infohash. */
+  uploads = new Map<string, FakeUpload>();
+  /** A daemon from before the upload API (older than 1.13.1): every /upload route is "not found". */
+  noUploads = false;
+  /** The disk is full: registering an upload answers 507. */
+  full = false;
+  /** Every finish call: which torrent, and with what seed limit. */
+  finishes: { hash: string; seedTime?: unknown }[] = [];
 
   constructor(readonly name: string) {}
 
@@ -101,11 +163,105 @@ export class FakeHost {
     return set ? set.seedTime : [...this.adds].reverse().find((add) => add.magnet.includes(hash))?.seedTime;
   }
 
-  api(pathname: string, method: string, auth: string, body: Record<string, unknown>): Response {
+  /** The listing every /upload route answers with. */
+  private listing(hash: string, upload: FakeUpload): Record<string, unknown> {
+    const download = this.downloads.get(hash);
+    // A torrent added as a bare magnet has no metadata yet, and still takes bytes.
+    const state = this.seeds.has(hash) ? 'seeding' : download && download.name !== '(unknown)' ? 'checking' : 'open';
+    return {
+      ok: true,
+      infoHash: hash,
+      name: upload.name,
+      totalBytes: upload.files.reduce((total, file) => total + file.length, 0),
+      state,
+      progress: state === 'seeding' ? 100 : state === 'checking' ? (download?.progress ?? 0) : 0,
+      files: upload.files.map((file, index) => ({ index, ...file })),
+    };
+  }
+
+  /** torlink's upload API (serve.ts, 1.13.1), with its rules: no holes, nothing past the end, nothing once added. */
+  private upload(pathname: string, method: string, body: Record<string, unknown>, raw: { query: URLSearchParams; bytes: number }): Response {
+    const notFound = (): Response => Response.json({ error: 'not found' }, { status: 404 });
+    if (this.noUploads) return notFound();
+    const [, , hashPart, tail] = pathname.split('/');
+    const hash = (hashPart ?? '').toLowerCase();
+
+    if (method === 'POST' && pathname === '/upload') {
+      const torrent = torrentFiles(String(body.torrent ?? ''));
+      const id = this.hashOf(String(body.torrent ?? ''));
+      if (!torrent || !id) return Response.json({ error: 'invalid .torrent' }, { status: 400 });
+      if (this.full) return Response.json({ error: 'not enough free disk space' }, { status: 507 });
+      if (!this.uploads.has(id)) this.uploads.set(id, { name: torrent.name, files: torrent.files.map((file) => ({ ...file, have: 0 })) });
+      return Response.json(this.listing(id, this.uploads.get(id) as FakeUpload));
+    }
+
+    const upload = this.uploads.get(hash);
+    if (!upload) return Response.json({ error: 'no such upload' }, { status: 404 });
+    if (method === 'GET' && tail === undefined) return Response.json(this.listing(hash, upload));
+
+    if (method === 'DELETE' && tail === undefined) {
+      if (this.has(hash)) return Response.json({ error: 'torrent is in the queue; use /control' }, { status: 409 });
+      this.uploads.delete(hash);
+      this.disk.delete(upload.name);
+      return Response.json({ ok: true });
+    }
+
+    if (method === 'POST' && tail === 'finish') {
+      const missing = upload.files.filter((file) => file.have !== file.length);
+      if (missing.length > 0) return Response.json({ error: 'incomplete', missing }, { status: 409 });
+      this.finishes.push({ hash, ...(body.seedTime !== undefined ? { seedTime: body.seedTime } : {}) });
+      if (this.seeds.has(hash)) {
+        const seed = this.seeds.get(hash) as { status: string; seedTimeMs?: number };
+        if (typeof body.seedTime === 'number') seed.seedTimeMs = body.seedTime * 1000;
+        seed.status = 'seeding';
+        return Response.json({ ok: true, outcome: 'duplicate', infoHash: hash });
+      }
+      // A bare magnet that never got metadata is replaced; the files verify at once here.
+      this.downloads.set(hash, {
+        name: upload.name,
+        progress: 100,
+        status: 'downloading',
+        ...(typeof body.seedTime === 'number' ? { seedTimeMs: body.seedTime * 1000 } : {}),
+      });
+      const entry: Entry =
+        upload.files.length === 1 && upload.files[0]?.path === upload.name
+          ? (upload.files[0] as { length: number }).length
+          : Object.fromEntries(upload.files.map((file) => [file.path.slice(upload.name.length + 1), file.length]));
+      this.finish(hash, upload.name, entry);
+      return Response.json({ ok: true, outcome: 'added', infoHash: hash });
+    }
+
+    if (method === 'PUT' && tail !== undefined && /^\d+$/.test(tail)) {
+      const file = upload.files[Number(tail)];
+      if (!file) return notFound();
+      if (this.listing(hash, upload).state !== 'open') return Response.json({ error: 'torrent already added' }, { status: 409 });
+      const offset = Number(raw.query.get('offset'));
+      if (!Number.isInteger(offset) || offset < 0) return Response.json({ error: 'bad offset' }, { status: 400 });
+      if (offset > file.have) return Response.json({ error: 'offset beyond what is on disk', have: file.have }, { status: 409 });
+      if (offset + raw.bytes > file.length) return Response.json({ error: 'past the end of the file' }, { status: 413 });
+      file.have = Math.max(file.have, offset + raw.bytes);
+      return Response.json({ ok: true, index: Number(tail), have: file.have });
+    }
+    return notFound();
+  }
+
+  /** The infohash of a base64 .torrent: SHA-1 over its info dictionary, as every client computes it. */
+  private hashOf(torrentBase64: string): string {
+    return readTorrent(Buffer.from(torrentBase64, 'base64'))?.infoHash ?? '';
+  }
+
+  api(
+    pathname: string,
+    method: string,
+    auth: string,
+    body: Record<string, unknown>,
+    raw: { query: URLSearchParams; bytes: number } = { query: new URLSearchParams(), bytes: 0 }
+  ): Response {
     this.hits.push(pathname);
     this.reap();
     if (pathname === '/health') return Response.json({ ok: true });
     if (auth !== `Bearer ${ADD_TOKEN}`) return Response.json({ error: 'unauthorized' }, { status: 401 });
+    if (pathname === '/upload' || pathname.startsWith('/upload/')) return this.upload(pathname, method, body, raw);
 
     if (method === 'POST' && pathname === '/add') {
       const magnet = String(body.magnet ?? '');
@@ -224,7 +380,15 @@ export function poolFetch(hosts: FakeHost[]): typeof fetch {
     if (!host || !host.up) throw new TypeError('fetch failed');
     const auth = new Headers(init.headers).get('authorization') ?? '';
     const method = init.method ?? 'GET';
-    if (url.port === '9161') return host.api(url.pathname, method, auth, init.body ? JSON.parse(String(init.body)) : {});
+    if (url.port === '9161') {
+      // An upload's chunk is raw bytes; everything else torlink is sent is JSON.
+      const binary = init.body instanceof ArrayBuffer || ArrayBuffer.isView(init.body);
+      const body = init.body && !binary ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      return host.api(url.pathname, method, auth, body, {
+        query: url.searchParams,
+        bytes: binary ? (init.body as ArrayBuffer | ArrayBufferView).byteLength : 0,
+      });
+    }
     return host.files(url.pathname, method, auth);
   };
 }

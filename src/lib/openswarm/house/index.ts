@@ -23,6 +23,7 @@ import {
   settleExpiredOffers,
   takeLease,
 } from '../service';
+import { supabaseUploadRepo } from '../uploads/repository';
 import { supabaseHouseRepo } from './repository';
 import { createHouseSeeder, type HouseSeeder, type HouseTickSummary } from './seeder';
 
@@ -51,6 +52,7 @@ function getHouseSeeder(): HouseSeeder {
       },
       pool: supabaseRentalRepo,
       repo: supabaseHouseRepo,
+      uploads: supabaseUploadRepo,
       torlink: (host) => {
         const conn = connectHost(host, processEnv);
         return conn ? new TorlinkClient(conn, fetchImpl) : null;
