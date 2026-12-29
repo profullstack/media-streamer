@@ -162,6 +162,8 @@ type Verdict = { kind: 'pass' | 'fail' | 'wait'; detail: string; facts?: Record<
  * a pass over fifty leases would take minutes.
  */
 interface Pass {
+  /** When the pass began: the time on every reading it keeps. */
+  at: Date;
   hosts: RentalHost[];
   /** Ids of the hosts that answered /health at the start of the pass. */
   up: Set<string>;
@@ -360,7 +362,25 @@ export function createHouseSeeder(deps: HouseDeps) {
     const host = pass.hosts.find((candidate) => candidate.id === row.hostId);
     const client = host ? deps.torlink(host) : null;
     if (!host || !client || !pass.up.has(host.id)) return;
-    const entry = (await pass.torrents(host, client))?.get(row.infohash);
+    const listed = await pass.torrents(host, client);
+    const entry = listed?.get(row.infohash);
+    // What the host says right now, kept for the offer's page (stats.ts). Only
+    // when the host answered: an unread host leaves the last reading and its
+    // time as they are, which is how the page shows a host that went quiet. A
+    // reading that cannot be saved must not cost the lease its verdict. A torrent
+    // placed during this very pass is not in what the pass read before it was
+    // sent, so its absence there says nothing and is not kept as `missing`.
+    if (listed && (entry || Date.parse(row.createdAt) < pass.at.getTime())) {
+      await repo
+        .recordSeen(row.leaseId, {
+          status: entry ? entry.status : 'missing',
+          peers: entry ? entry.peers : 0,
+          progress: entry ? entry.progress : 0,
+          uploadedBytes: entry && typeof entry.uploaded === 'number' ? entry.uploaded : null,
+          at: pass.at.toISOString(),
+        })
+        .catch(() => undefined);
+    }
     if (!entry || !entry.complete || entry.status === 'seeding') return;
     if (await client.control(row.infohash, 'start-seed')) {
       summary.rearmed += 1;
@@ -553,6 +573,7 @@ export function createHouseSeeder(deps: HouseDeps) {
     summary.liveHosts = live.length;
     const asked = new Map<string, Promise<Map<string, TorlinkTorrent> | null>>();
     const pass: Pass = {
+      at,
       hosts,
       up: new Set(live.map((host) => host.id)),
       torrents: (host, client) => {

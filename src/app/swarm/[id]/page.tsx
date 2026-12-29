@@ -12,6 +12,8 @@ import DOMPurify from 'isomorphic-dompurify';
 import { MainLayout } from '@/components/layout';
 import { getAttestation, getOffer } from '@/lib/openswarm/service';
 import { readmeSummary, renderReadme } from '@/lib/openswarm/markdown';
+import { loadOfferStats } from '@/lib/openswarm/stats';
+import { SeedingPanel } from './seeding-panel';
 // Where notices go. The link used to point at /contact, which legal mode answers 410.
 import { DMCA_CONTACT_EMAIL } from '@/lib/seedbox/rental/terms';
 
@@ -25,6 +27,19 @@ const BASIS_WORDS: Record<string, string> = {
   personal: 'Personal backup',
 };
 
+// The records' own words mean little to the person who paid ("Status: honoured").
+const CLAIM_WORDS: Record<string, string> = {
+  claimed: 'in its notice window',
+  honoured: 'accepted',
+  voided: 'voided',
+};
+const OFFER_WORDS: Record<string, string> = {
+  unpaid: 'not paid',
+  pending: 'paid, waiting for a seeder',
+  active: 'paid, a seeder holds it',
+  settled: 'ended',
+  voided: 'voided',
+};
 async function load(id: string) {
   const offer = await getOffer(id);
   if (!offer) return null;
@@ -49,6 +64,9 @@ export default async function SwarmPage({ params }: { params: Promise<{ id: stri
   const found = await load(decodeURIComponent(id)).catch(() => null);
   if (!found) notFound();
   const { offer, attestation } = found;
+  const now = new Date();
+  // The panel is extra: the listing still renders when its figures cannot be read.
+  const stats = await loadOfferStats(offer, attestation, now).catch(() => null);
 
   // The renderer emits no raw HTML from the source; sanitising as well is the
   // second cheap defence rather than the only one.
@@ -84,11 +102,13 @@ export default async function SwarmPage({ params }: { params: Promise<{ id: stri
               </dd>
             </div>
             <div>
-              <dt className="inline">Status: </dt>
-              <dd className="inline text-text-secondary">{attestation.status}</dd>
+              <dt className="inline">Claim: </dt>
+              <dd className="inline text-text-secondary">{CLAIM_WORDS[attestation.status] ?? attestation.status}</dd>
             </div>
           </dl>
         </header>
+
+        {stats ? <SeedingPanel stats={stats} now={now} /> : null}
 
         <article
           className="prose prose-invert max-w-none rounded-lg border border-border-subtle bg-bg-secondary p-5 text-text-secondary [&_a]:text-accent-primary [&_code]:text-text-primary [&_h2]:text-text-primary [&_h3]:text-text-primary [&_strong]:text-text-primary [&_table]:w-full [&_td]:border-b [&_td]:border-border-subtle [&_td]:py-1 [&_th]:border-b [&_th]:border-border-subtle [&_th]:py-1 [&_th]:text-left"
@@ -122,7 +142,7 @@ export default async function SwarmPage({ params }: { params: Promise<{ id: stri
             </div>
             <div>
               <dt className="text-text-muted">Offer status</dt>
-              <dd>{offer.status}</dd>
+              <dd>{OFFER_WORDS[offer.status] ?? offer.status}</dd>
             </div>
           </dl>
           {subject ? <p className="mt-3 break-all text-xs text-text-muted">Subject: {subject}</p> : null}
