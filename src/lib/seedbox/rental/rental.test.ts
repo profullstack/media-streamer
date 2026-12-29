@@ -208,6 +208,8 @@ describe('rental service', () => {
   let down: Set<string>;
   /** What the service's random source returns next (0 = first host, 0.99 = last). */
   let roll: number;
+  /** `host:infohash` pairs a house lease still needs (src/lib/openswarm/house); 'boom' makes the lookup fail. */
+  let leased: Set<string>;
 
   async function fund(userId: string, gb: 125 | 500 | 2000) {
     await svc.acceptTerms(userId, RENTAL_TERMS_VERSION);
@@ -222,12 +224,17 @@ describe('rental service', () => {
     payments = 0;
     down = new Set();
     roll = 0;
+    leased = new Set();
     svc = createRentalService({
       repo,
       env: (n) => ENV[n],
       fetchImpl: tl.fetch as typeof fetch,
       isUp: async (baseUrl) => !down.has(baseUrl),
       random: () => roll,
+      heldElsewhere: async (hostId, infohash) => {
+        if (leased.has('boom')) throw new Error('lease table unreachable');
+        return leased.has(`${hostId}:${infohash}`);
+      },
       createPayment: async () => {
         payments += 1;
         return { payment: { id: `pay-${payments}` }, paymentUrl: `https://coinpayportal.com/pay/pay-${payments}` };
@@ -439,5 +446,43 @@ describe('rental service', () => {
     expect(tl.controls).toHaveLength(0);
     await svc.removeTorrent('u2', a2.id);
     expect(tl.controls).toContainEqual({ id: HASH_A, action: 'delete' });
+  });
+
+  it('keeps a torrent a house lease still seeds when the last renter removes it', async () => {
+    // The house seeder reuses a renter's copy for a lease somebody paid for
+    // (2026-12-29, hire a seeder). The renter leaving must not delete it.
+    await fund('u1', 125);
+    const a = await svc.addTorrent('u1', magnet(HASH_A, 'Shared'));
+    leased.add(`host-1:${HASH_A}`);
+    await svc.removeTorrent('u1', a.id);
+    expect(tl.controls).toHaveLength(0);
+    expect((await repo.getTorrent(a.id))?.status).toBe('removed');
+
+    // Once the lease is over, a removal deletes as it always did.
+    leased.clear();
+    const again = await svc.addTorrent('u1', magnet(HASH_A, 'Shared'));
+    await svc.removeTorrent('u1', again.id);
+    expect(tl.controls).toContainEqual({ id: HASH_A, action: 'delete' });
+  });
+
+  it('keeps the torrent when the lease table cannot be read, instead of guessing', async () => {
+    await fund('u1', 125);
+    const a = await svc.addTorrent('u1', magnet(HASH_A, 'Shared'));
+    leased.add('boom');
+    await svc.removeTorrent('u1', a.id);
+    expect(tl.controls).toHaveLength(0);
+  });
+
+  it('does not pause a download a house lease is waiting on, when its renter runs out of GB', async () => {
+    await fund('u1', 125);
+    await svc.addTorrent('u1', magnet(HASH_A, 'One'));
+    await svc.addTorrent('u1', magnet(HASH_B, 'Two'));
+    leased.add(`host-1:${HASH_B}`);
+    tl.finish(HASH_A, 'One', 126_000_000_000);
+    await svc.meterAll();
+    expect(remainingGb(await repo.getBalance('u1'))).toBe(-1);
+    // The renter's own row is paused, so they are not charged for more, but torlink keeps going for the lease.
+    expect(tl.controls.filter((c) => c.action === 'pause')).toHaveLength(0);
+    expect((await repo.listTorrentsForUser('u1')).find((t) => t.infohash === HASH_B)?.status).toBe('paused');
   });
 });

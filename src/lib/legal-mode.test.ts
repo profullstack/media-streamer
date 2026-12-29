@@ -17,7 +17,7 @@ describe('legal mode', () => {
   });
 
   it('serves accounts, payments, legal pages, blog and podcasts', () => {
-    for (const p of ['/login', '/account/billing', '/pricing', '/pay/abc', '/terms', '/blog/post', '/podcasts', '/api/auth/session', '/api/payments/x', '/api/webhooks/coinpayportal', '/api/podcasts/1/episodes', '/api/cron/expire-subscriptions', '/.well-known/openfile.json']) {
+    for (const p of ['/login', '/account/billing', '/pricing', '/pay/abc', '/terms', '/blog/post', '/podcasts', '/api/auth/session', '/api/payments/x', '/api/webhooks/coinpayportal', '/api/podcasts/1/episodes', '/api/cron/expire-subscriptions', '/api/cron/openswarm-house', '/.well-known/openfile.json', '/.well-known/openswarm-hub.json']) {
       expect(legallyServed(p), p).toBe(true);
     }
   });
@@ -66,6 +66,10 @@ describe('legal mode', () => {
       '/rss': 'rss',
       '/reader/1': 'rss',
       '/finance/ticker/AAPL': 'finance',
+      '/swarm': 'hire-a-seeder',
+      '/swarm/sha256%3Aabc': 'hire-a-seeder',
+      '/api/openswarm/hire': 'hire-a-seeder',
+      '/api/openswarm/pay2seed/offers': 'hire-a-seeder',
     };
     for (const [p, key] of Object.entries(paid)) {
       expect(paidFeatureFor(p)?.key, p).toBe(key);

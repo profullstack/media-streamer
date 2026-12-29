@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
 
-import { magnetFor, readTorrent, spanEnd } from './torrent-file';
+import { magnetFor, readTorrent, spanEnd, torrentSizeBytes } from './torrent-file';
 
 /* A minimal bencoder, so the fixtures read as structure rather than as hex. */
 const bstr = (s: string): string => `${Buffer.byteLength(s)}:${s}`;
@@ -78,6 +78,41 @@ describe('readTorrent', () => {
 
   it('refuses a file too large to be metadata', () => {
     expect(readTorrent(Buffer.alloc(17 * 1024 * 1024, 0x64))).toBeNull();
+  });
+});
+
+/*
+ * Hiring a seeder is priced per byte, and a .torrent is the one place the size
+ * is a fact instead of somebody's word.
+ */
+describe('torrentSizeBytes', () => {
+  const wrap = (info: string): Buffer => Buffer.from(`d4:info${info}e`, 'utf8');
+
+  it('reads a single file torrent', () => {
+    expect(torrentSizeBytes(TORRENT)).toBe(12);
+  });
+
+  it('adds up every file of a multi-file torrent', () => {
+    const files = `l` + `d6:lengthi700e4:pathl${bstr('a.bin')}ee` + `d6:lengthi300e4:pathl${bstr('sub')}${bstr('b.bin')}ee` + `e`;
+    expect(torrentSizeBytes(wrap(`d5:files${files}4:name${bstr('set')}12:piece lengthi16384ee`))).toBe(1000);
+  });
+
+  it('reads past 4 GB without losing a byte', () => {
+    expect(torrentSizeBytes(wrap(`d6:lengthi123456789012345e4:name${bstr('big')}e`))).toBe(123456789012345);
+  });
+
+  it('walks a v2 file tree when there is no v1 length', () => {
+    const leaf = (bytes: number): string => `d0:d6:lengthi${bytes}eee`;
+    const tree = `d${bstr('a.bin')}${leaf(40)}${bstr('dir')}d${bstr('b.bin')}${leaf(2)}ee`;
+    expect(torrentSizeBytes(wrap(`d9:file tree${tree}12:meta versioni2e4:name${bstr('v2')}e`))).toBe(42);
+  });
+
+  it('answers null when the size cannot be read, never a guess', () => {
+    expect(torrentSizeBytes(Buffer.from('hello world'))).toBeNull();
+    expect(torrentSizeBytes(Buffer.alloc(0))).toBeNull();
+    expect(torrentSizeBytes(wrap(`d4:name${bstr('nothing')}e`))).toBeNull();
+    expect(torrentSizeBytes(wrap(`d6:length${bstr('twelve')}4:name${bstr('x')}e`))).toBeNull();
+    expect(torrentSizeBytes(wrap(`d6:lengthi-5e4:name${bstr('x')}e`))).toBeNull();
   });
 });
 

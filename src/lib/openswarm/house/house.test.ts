@@ -1,0 +1,641 @@
+/**
+ * The house seeder, driven through whole leases.
+ *
+ * Nothing here is mocked below the edges: the hub's real functions run against
+ * an in-memory database (testing/memory-db.ts), the real TorlinkClient talks to
+ * fake hosts (testing/fake-torlink.ts), and a request is posted and paid the
+ * way the site does it. So a lease in these tests is taken with a signature
+ * `takeLease` really verifies, and a proof is paid by `reportProof` itself.
+ *
+ * The clock is faked. No test opens a socket, reads the real environment, or
+ * can reach the torlink daemon that runs on the box the suite runs on.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const state = vi.hoisted(() => ({ db: null as unknown }));
+vi.mock('@/lib/supabase', () => ({ createServerClient: () => state.db }));
+vi.mock('@/lib/coinpayportal/client', () => ({ getCoinPayPortalClient: () => ({}) }));
+
+import { connectHost } from '@/lib/seedbox/rental/hosts';
+import { MemoryRentalRepo } from '@/lib/seedbox/rental/memory-repo';
+import { TorlinkClient } from '@/lib/seedbox/rental/torlink';
+import type { RequesterKey } from '../account-key';
+import { handleOfferWebhook, postHire } from '../hire';
+import { periodEarnings } from '../lanes';
+import { toMicros } from '../records';
+import * as hub from '../service';
+import { generatePrivateKey, publicKeyOf, signRecord } from '../signing';
+import { FakeHost, hostRow, poolFetch } from '../testing/fake-torlink';
+import { MemoryDb } from '../testing/memory-db';
+import { supabaseHouseRepo } from './repository';
+import { FETCH_GRACE_HOURS, HOUSE_LABEL, SEED_MARGIN_HOURS, createHouseSeeder, type HouseHub } from './seeder';
+
+const ACCOUNT = '11111111-1111-4111-8111-111111111111';
+const HASH = 'a'.repeat(40);
+const OTHER_HASH = 'b'.repeat(40);
+const GIB = 1024 ** 3;
+const HOUR = 3_600_000;
+const T0 = Date.parse('2026-12-29T00:00:00.000Z');
+
+/** Move the clock to `hours` after the request was posted. */
+const at = (hours: number): void => {
+  vi.setSystemTime(T0 + hours * HOUR);
+};
+
+function world() {
+  const db = new MemoryDb();
+  state.db = db;
+  const alpha = new FakeHost('alpha');
+  const beta = new FakeHost('beta');
+  const rows = [hostRow(alpha), hostRow(beta)];
+  const pool = new MemoryRentalRepo();
+  pool.hosts = rows.map((row) => row.host);
+
+  const housePrivate = generatePrivateKey();
+  const env: Record<string, string | undefined> = {
+    ...rows[0].env,
+    ...rows[1].env,
+    OPENSWARM_HOUSE_SEEDER_KEY: housePrivate,
+  };
+  const read = (name: string): string | undefined => env[name];
+  const fetchImpl = poolFetch([alpha, beta]);
+  /** Draws for the random host choice, in order; 0 (the first live host) once they run out. */
+  const rolls: number[] = [];
+  const logs: string[] = [];
+
+  // The hub's real functions, in an object a test can wrap one of.
+  const houseHub: HouseHub = {
+    honourDueClaims: hub.honourDueClaims,
+    settleExpiredOffers: hub.settleExpiredOffers,
+    listMarket: hub.listMarket,
+    getOffer: hub.getOffer,
+    getAttestation: hub.getAttestation,
+    getParty: hub.getParty,
+    registerParty: hub.registerParty,
+    leaseRequestRecord: hub.leaseRequestRecord,
+    takeLease: hub.takeLease,
+    listLeasesFor: hub.listLeasesFor,
+    reportProof: hub.reportProof,
+  };
+
+  const seeder = createHouseSeeder({
+    hub: houseHub,
+    pool,
+    repo: supabaseHouseRepo,
+    torlink: (host) => {
+      const conn = connectHost(host, read);
+      return conn ? new TorlinkClient(conn, fetchImpl) : null;
+    },
+    isUp: async (host) => {
+      const conn = connectHost(host, read);
+      if (!conn) return false;
+      try {
+        return (await fetchImpl(`${conn.http.baseUrl}/health`)).ok;
+      } catch {
+        return false;
+      }
+    },
+    now: () => new Date(),
+    random: () => rolls.shift() ?? 0,
+    env: read,
+    log: (line) => logs.push(line),
+  });
+
+  // A member's requester key, standing in for the vault-sealed one.
+  const memberPrivate = generatePrivateKey();
+  const member: RequesterKey = { publicKey: publicKeyOf(memberPrivate), sign: (record) => signRecord(record, memberPrivate) };
+  let payments = 0;
+  const deps = {
+    env: read,
+    keyFor: async () => member,
+    createPayment: async () => {
+      payments += 1;
+      return { payment: { id: `pay-${payments}` }, paymentUrl: `https://coinpayportal.com/pay/pay-${payments}` };
+    },
+  };
+
+  // The site's form refuses a request our seedboxes will not take (nobody pays
+  // for something no seeder holds). The hub's raw API takes no such view, and a
+  // stranger's key can still post one there, so these tests post under a policy
+  // that accepts everything and let each test's own env decide what the HOUSE
+  // does with the offer once it is on the market.
+  const postingDeps = {
+    ...deps,
+    env: (name: string): string | undefined =>
+      name === 'OPENSWARM_HOUSE_BASES'
+        ? 'own,licensed,open-license,public-domain,personal'
+        : name === 'OPENSWARM_HOUSE_MAX_GIB'
+          ? '1000000'
+          : read(name),
+  };
+
+  /** Post a request (see postingDeps), and return the offer it made. */
+  async function request(overrides: Record<string, unknown> = {}): Promise<string> {
+    const posted = await postHire(
+      ACCOUNT,
+      {
+        magnet: `magnet:?xt=urn:btih:${HASH}&dn=dataset&tr=udp%3A%2F%2Ftracker.test%3A1337`,
+        sizeBytes: 2 * GIB,
+        description: 'A public dataset',
+        basis: 'open-license',
+        license: 'CC-BY-4.0',
+        days: 30,
+        consent: true,
+        ...overrides,
+      },
+      postingDeps
+    );
+    return posted.offerId;
+  }
+
+  /** CoinPay confirms the payment the last checkout for this offer made. */
+  async function pay(offerId: string): Promise<void> {
+    const paymentId = (await hub.offerPaymentId(offerId)) as string;
+    const outcome = await handleOfferWebhook({ type: 'payment.confirmed', paymentId, metadata: { offerId } });
+    expect(outcome.action).toBe('paid');
+  }
+
+  const houseKey = publicKeyOf(housePrivate);
+  const leases = () => hub.listLeasesFor(houseKey);
+  const held = (id: string) => supabaseHouseRepo.get(id);
+
+  return { db, alpha, beta, pool, env, rolls, logs, seeder, houseHub, request, pay, houseKey, housePrivate, leases, held, member };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  at(0);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('a lease from request to its end', () => {
+  it('waits for the money and the claim window, then seeds, proves, fails and cleans up', async () => {
+    const w = world();
+    const offerId = await request(w);
+
+    // Posted but unpaid: the house has nothing to take.
+    let tick = await w.seeder.tick();
+    expect(tick).toMatchObject({ ran: true, honoured: 0, leasesTaken: 0, liveHosts: 2 });
+    expect((await hub.getOffer(offerId))?.status).toBe('unpaid');
+
+    // Paid, but the claim is still inside its window, so it is not listed.
+    await w.pay(offerId);
+    expect((await hub.getOffer(offerId))?.status).toBe('pending');
+    at(1);
+    tick = await w.seeder.tick();
+    expect(tick).toMatchObject({ honoured: 0, leasesTaken: 0 });
+    expect(w.alpha.adds).toHaveLength(0);
+    expect(w.beta.adds).toHaveLength(0);
+
+    // The window passes. The claim is honoured, the offer is listed, and the
+    // house takes it, on the host the random draw picks (the second of two).
+    at(25);
+    w.rolls.push(0.99);
+    tick = await w.seeder.tick();
+    expect(tick).toMatchObject({ honoured: 1, leasesTaken: 1, placed: 1, proofs: { passed: 0, failed: 0, waiting: 1 } });
+    expect((await hub.getOffer(offerId))?.status).toBe('active');
+
+    const [lease] = await w.leases();
+    expect(lease).toMatchObject({ offerId, status: 'fetching', lane: 'h2b', slot: 1 });
+    const row = await w.held(lease.id);
+    expect(row).toMatchObject({ hostId: 'host-beta', infohash: HASH, status: 'held' });
+
+    // The house registered itself as a bit with somewhere to be paid.
+    expect(await hub.getParty(w.houseKey)).toMatchObject({ kind: 'bit', label: HOUSE_LABEL, payoutNetwork: 'internal' });
+
+    // One copy, on one host, with the trackers the request carried and a seed
+    // time that outlasts the lease (the daemons would stop it after two hours).
+    expect(w.alpha.adds).toHaveLength(0);
+    expect(w.beta.adds).toHaveLength(1);
+    const [added] = w.beta.adds;
+    expect(added.magnet).toBe(`magnet:?xt=urn:btih:${HASH}&tr=${encodeURIComponent('udp://tracker.test:1337')}`);
+    const leaseSeconds = (Date.parse(lease.endsAt) - Date.now()) / 1000;
+    expect(added.seedTime).toBe(leaseSeconds + SEED_MARGIN_HOURS * 3600);
+    // The term runs from the end of the claim window, so all 30 days can be worked.
+    expect(Date.parse(lease.endsAt)).toBe(T0 + 24 * HOUR + 30 * 24 * HOUR);
+
+    // The download finishes. The first period is proven and paid, once.
+    w.beta.finish(HASH, 'dataset', 2 * GIB);
+    at(26);
+    tick = await w.seeder.tick();
+    expect(tick.proofs).toEqual({ passed: 1, failed: 0, waiting: 0 });
+    const offer = await hub.getOffer(offerId);
+    const perPeriod = periodEarnings({ priceUsdPerGibMonth: lease.priceUsdPerGibMonth, sizeBytes: 2 * GIB, everyHours: 6 });
+    expect((await w.leases())[0]).toMatchObject({ status: 'proven', periodsProven: 1, earnedUsd: perPeriod });
+    expect(offer?.spentUsd).toBe(perPeriod);
+
+    // The same period is not asked about, or paid, twice.
+    at(27);
+    tick = await w.seeder.tick();
+    expect(tick.proofs).toEqual({ passed: 0, failed: 0, waiting: 0 });
+    expect((await w.leases())[0].periodsProven).toBe(1);
+
+    // The next period passes too.
+    at(31.5);
+    tick = await w.seeder.tick();
+    expect(tick.proofs.passed).toBe(1);
+    expect((await w.leases())[0].periodsProven).toBe(2);
+
+    // The torrent disappears from the host. One failed period lapses the
+    // lease; nothing is deleted yet, because a lapse can be recovered from.
+    w.beta.lose(HASH);
+    at(37.5);
+    tick = await w.seeder.tick();
+    expect(tick).toMatchObject({ proofs: { passed: 0, failed: 1, waiting: 0 }, released: 0, deleted: 0 });
+    expect((await w.leases())[0]).toMatchObject({ status: 'lapsed', periodsFailed: 1 });
+    expect(w.db.rows('openswarm_proofs').at(-1)).toMatchObject({ passed: false, kind: 'probe', detail: 'the torrent is no longer on the host' });
+
+    // A second failure in a row ends it, and the house lets the torrent go.
+    at(43.5);
+    tick = await w.seeder.tick();
+    expect(tick).toMatchObject({ proofs: { passed: 0, failed: 1, waiting: 0 }, released: 1, deleted: 1 });
+    expect((await w.leases())[0].status).toBe('ended');
+    expect(w.beta.controls.at(-1)).toEqual({ id: HASH, action: 'delete' });
+    expect(await w.held(lease.id)).toMatchObject({ status: 'released', releaseReason: 'the lease ended; the torrent was deleted' });
+
+    // The house does not take the same offer a second time, and asks the host nothing more.
+    at(49.5);
+    const controls = w.beta.controls.length;
+    tick = await w.seeder.tick();
+    expect(tick).toMatchObject({ leasesTaken: 0, placed: 0, released: 0 });
+    expect(w.beta.controls).toHaveLength(controls);
+
+    // Standing and balance are the hub's own arithmetic on what was reported.
+    const party = await hub.getParty(w.houseKey);
+    expect(party).toMatchObject({ proven: 2, failed: 2 });
+    expect(toMicros(party?.balanceUsd ?? '0.000000')).toBe(toMicros(perPeriod) * 2n);
+  });
+
+  it('settles an offer at the end of its term and deletes the torrent', async () => {
+    const w = world();
+    const offerId = await request(w, { days: 1 });
+    await w.pay(offerId);
+    at(25);
+    await w.seeder.tick();
+    w.alpha.finish(HASH, 'dataset', 2 * GIB);
+    at(26);
+    expect((await w.seeder.tick()).proofs.passed).toBe(1);
+
+    // A one day term ends 48 hours after posting: 24 of window, 24 of seeding.
+    at(48.5);
+    const tick = await w.seeder.tick();
+    expect(tick).toMatchObject({ settled: 1, released: 1, deleted: 1 });
+    expect((await hub.getOffer(offerId))?.status).toBe('settled');
+    expect((await w.leases())[0].status).toBe('ended');
+    expect(w.alpha.has(HASH)).toBe(false);
+  });
+});
+
+describe('what the house will and will not take', () => {
+  it('never takes an offer outside the policy, and leaves it listed for others', async () => {
+    const w = world();
+    const offerId = await request(w, { basis: 'own', license: undefined });
+    await w.pay(offerId);
+    at(25);
+    const tick = await w.seeder.tick();
+    expect(tick).toMatchObject({ honoured: 1, leftForOthers: 1, leasesTaken: 0, placed: 0 });
+    expect(await w.leases()).toHaveLength(0);
+    expect([...w.alpha.adds, ...w.beta.adds]).toHaveLength(0);
+    // Not failed or hidden: it is still on the market with its slot free.
+    const [listed] = await hub.listMarket();
+    expect(listed).toMatchObject({ basis: 'own', slotsFree: 1 });
+    expect(listed.offer.status).toBe('pending');
+  });
+
+  it('reads its bases from OPENSWARM_HOUSE_BASES, and a list naming nothing valid takes nothing', async () => {
+    const w = world();
+    const offerId = await request(w, { basis: 'own', license: undefined });
+    await w.pay(offerId);
+    at(25);
+
+    w.env.OPENSWARM_HOUSE_BASES = 'everything, anything';
+    expect((await w.seeder.tick()).leasesTaken).toBe(0);
+
+    w.env.OPENSWARM_HOUSE_BASES = 'own, open-license';
+    expect((await w.seeder.tick()).leasesTaken).toBe(1);
+  });
+
+  it('leaves a request larger than the house takes', async () => {
+    const w = world();
+    w.env.OPENSWARM_HOUSE_MAX_GIB = '1';
+    const offerId = await request(w);
+    await w.pay(offerId);
+    at(25);
+    expect(await w.seeder.tick()).toMatchObject({ leftForOthers: 1, leasesTaken: 0 });
+  });
+
+  it('does nothing at all without the house key, and says so once', async () => {
+    const w = world();
+    const offerId = await request(w);
+    await w.pay(offerId);
+    at(25);
+    delete w.env.OPENSWARM_HOUSE_SEEDER_KEY;
+
+    const first = await w.seeder.tick();
+    const second = await w.seeder.tick();
+    expect(first).toMatchObject({ ran: false, reason: 'OPENSWARM_HOUSE_SEEDER_KEY is not set', honoured: 0, leasesTaken: 0 });
+    expect(second.ran).toBe(false);
+    expect(w.logs).toEqual(['[openswarm-house] not running: OPENSWARM_HOUSE_SEEDER_KEY is not set']);
+    // Inert means inert: the claim was not even honoured.
+    expect(w.db.rows('openswarm_attestations')[0].status).toBe('claimed');
+    expect(w.db.rows('openswarm_parties').some((party) => party.kind === 'bit')).toBe(false);
+    expect([...w.alpha.adds, ...w.beta.adds]).toHaveLength(0);
+  });
+
+  it('refuses a malformed key without ever printing it', async () => {
+    const w = world();
+    w.env.OPENSWARM_HOUSE_SEEDER_KEY = 'not-a-key-but-still-a-secret';
+    const tick = await w.seeder.tick();
+    expect(tick.ran).toBe(false);
+    expect(JSON.stringify([tick, w.logs])).not.toContain('not-a-key-but-still-a-secret');
+  });
+});
+
+describe('choosing a host', () => {
+  it('never chooses a host that is down', async () => {
+    const w = world();
+    const offerId = await request(w);
+    await w.pay(offerId);
+    at(25);
+    w.alpha.up = false;
+    // The draw says "first host"; the first host is down, so the only live one is first.
+    w.rolls.push(0);
+    const tick = await w.seeder.tick();
+    expect(tick).toMatchObject({ liveHosts: 1, leasesTaken: 1, placed: 1 });
+    expect(w.alpha.adds).toHaveLength(0);
+    expect(w.beta.adds).toHaveLength(1);
+  });
+
+  it('takes no lease while no host answers, and takes it when one comes back', async () => {
+    const w = world();
+    const offerId = await request(w);
+    await w.pay(offerId);
+    at(25);
+    w.alpha.up = false;
+    w.beta.up = false;
+    expect(await w.seeder.tick()).toMatchObject({ liveHosts: 0, leasesTaken: 0, placed: 0 });
+    expect((await hub.getOffer(offerId))?.status).toBe('pending');
+
+    w.alpha.up = true;
+    expect(await w.seeder.tick()).toMatchObject({ liveHosts: 1, leasesTaken: 1, placed: 1 });
+  });
+
+  it('puts a second lease for the same infohash on the host that already holds it', async () => {
+    const w = world();
+    // Two offers on one claim: the member asks again for the same torrent.
+    const long = await request(w);
+    const short = await request(w, { days: 3 });
+    await w.pay(long);
+    await w.pay(short);
+    at(25);
+    // One draw only. If the second lease drew as well it would get 0.99 and land on beta.
+    w.rolls.push(0, 0.99);
+    const tick = await w.seeder.tick();
+    expect(tick).toMatchObject({ leasesTaken: 2, placed: 2 });
+    const rows = w.db.rows('openswarm_house_leases');
+    expect(rows.map((row) => row.host_id)).toEqual(['host-alpha', 'host-alpha']);
+    expect(w.rolls).toEqual([0.99]);
+    expect(w.beta.adds).toHaveLength(0);
+
+    // The second add found the torrent already there, so its limit was set by
+    // control instead, to the longest any lease on the copy needs.
+    const longest = Math.max(...rows.map((row) => Number(row.seed_time_seconds)));
+    expect(w.alpha.controls).toEqual([
+      { id: HASH, action: 'seed-time', seedTime: longest },
+      { id: HASH, action: 'start-seed' },
+    ]);
+
+    // The short offer runs out first. Its lease is let go, but the copy stays
+    // for the lease that still needs it.
+    w.alpha.finish(HASH, 'dataset', 2 * GIB);
+    at(24 + 3 * 24 + 0.5);
+    const later = await w.seeder.tick();
+    expect(later).toMatchObject({ settled: 1, released: 1, deleted: 0 });
+    expect(w.alpha.has(HASH)).toBe(true);
+    expect(w.alpha.controls.some((control) => control.action === 'delete')).toBe(false);
+    expect(w.db.rows('openswarm_house_leases').find((row) => row.status === 'released')?.release_reason).toBe(
+      'the lease ended; the copy stays for another lease'
+    );
+  });
+
+  it("reuses a renter's copy, restarts its seeding, and leaves it for the renter afterwards", async () => {
+    const w = world();
+    // A renter has had this torrent on beta for weeks. Under the daemon's two
+    // hour default it stopped seeding long ago.
+    await w.pool.upsertTorrent({ userId: 'renter-1', hostId: 'host-beta', infohash: HASH, label: null });
+    w.beta.seeds.set(HASH, { name: 'dataset', status: 'paused', completedAt: T0 - 10 * 24 * HOUR });
+    w.beta.disk.set('dataset', 2 * GIB);
+
+    const offerId = await request(w, { days: 2 });
+    await w.pay(offerId);
+    at(25);
+    w.rolls.push(0); // would be alpha, if the copy on beta did not come first
+    const tick = await w.seeder.tick();
+    expect(tick).toMatchObject({ leasesTaken: 1, placed: 1, proofs: { passed: 1, failed: 0, waiting: 0 } });
+    expect(w.alpha.adds).toHaveLength(0);
+    expect(w.beta.controls.map((control) => control.action)).toEqual(['seed-time', 'start-seed']);
+    expect(w.beta.seeds.get(HASH)?.status).toBe('seeding');
+
+    // The lease ends; the renter still has the torrent, so it is not deleted,
+    // and its seed limit goes back to the daemon's own.
+    at(24 + 2 * 24 + 0.5);
+    const done = await w.seeder.tick();
+    expect(done).toMatchObject({ released: 1, deleted: 0 });
+    expect(w.beta.has(HASH)).toBe(true);
+    expect(w.beta.controls.at(-1)).toEqual({ id: HASH, action: 'seed-time', seedTime: '' });
+    expect(w.beta.seeds.get(HASH)?.seedTimeMs).toBeUndefined();
+  });
+});
+
+describe('verifying a period', () => {
+  /** A lease on alpha, taken at hour 25, with the download finished. */
+  async function seeded(overrides: Record<string, unknown> = {}, bytes: number | Record<string, number> = 2 * GIB) {
+    const w = world();
+    const offerId = await request(w, overrides);
+    await w.pay(offerId);
+    at(25);
+    await w.seeder.tick();
+    w.alpha.finish(HASH, 'dataset', bytes);
+    return { w, offerId };
+  }
+
+  it('does not count a download in progress against a new lease, until the fetch grace runs out', async () => {
+    const w = world();
+    const offerId = await request(w);
+    await w.pay(offerId);
+    at(25);
+    await w.seeder.tick();
+
+    // Still downloading three periods later: waiting, not failing.
+    at(25 + 18.5);
+    expect((await w.seeder.tick()).proofs).toEqual({ passed: 0, failed: 0, waiting: 1 });
+    expect((await w.leases())[0]).toMatchObject({ status: 'fetching', periodsFailed: 0 });
+
+    // Past the grace the hub itself writes into a lease, it is a failure.
+    at(25 + FETCH_GRACE_HOURS + 0.5);
+    expect((await w.seeder.tick()).proofs).toEqual({ passed: 0, failed: 1, waiting: 0 });
+    expect(w.db.rows('openswarm_proofs').at(-1)?.detail).toBe('still downloading after the 24 hour fetch grace (10 percent)');
+  });
+
+  it('fails a torrent that is larger than the offer said, and ends the lease on the second period', async () => {
+    // The member declared 2 GiB; the host finished with 3.
+    const { w } = await seeded({}, { 'a.bin': 2 * GIB, 'more/b.bin': GIB });
+    at(26);
+    expect((await w.seeder.tick()).proofs).toEqual({ passed: 0, failed: 1, waiting: 0 });
+    const detail = String(w.db.rows('openswarm_proofs').at(-1)?.detail);
+    expect(detail).toBe(
+      `the host holds ${3 * GIB} bytes but the offer declared ${2 * GIB}: more than 5 percent over what was paid for`
+    );
+    expect((await w.leases())[0]).toMatchObject({ status: 'lapsed', earnedUsd: '0.000000' });
+
+    at(32);
+    expect(await w.seeder.tick()).toMatchObject({ proofs: { passed: 0, failed: 1, waiting: 0 }, deleted: 1 });
+    expect((await w.leases())[0].status).toBe('ended');
+    expect(w.alpha.has(HASH)).toBe(false);
+  });
+
+  it('allows up to 5 percent over, which is rounding and padding, not a lie', async () => {
+    const { w } = await seeded({}, Math.floor(2 * GIB * 1.05));
+    at(26);
+    expect((await w.seeder.tick()).proofs.passed).toBe(1);
+  });
+
+  it('stops a download as soon as it is over the declared size, before it can fill the disk', async () => {
+    const w = world();
+    const offerId = await request(w);
+    await w.pay(offerId);
+    at(25);
+    await w.seeder.tick();
+    // Metadata arrived: the torrent has a name, and already more on disk than was declared.
+    const download = w.alpha.downloads.get(HASH);
+    if (download) download.name = 'dataset';
+    w.alpha.disk.set('dataset', 5 * GIB);
+
+    at(25.25);
+    expect((await w.seeder.tick()).proofs).toEqual({ passed: 0, failed: 1, waiting: 0 });
+    expect(w.alpha.controls).toEqual([{ id: HASH, action: 'pause' }]);
+    expect(String(w.db.rows('openswarm_proofs').at(-1)?.detail)).toContain('the download was stopped');
+    expect(offerId).toBeTruthy();
+  });
+
+  it('fails a torrent the host holds but is not seeding, and starts it again', async () => {
+    const { w } = await seeded();
+    const seed = w.alpha.seeds.get(HASH);
+    if (seed) seed.status = 'paused';
+    at(26);
+    expect((await w.seeder.tick()).proofs).toEqual({ passed: 0, failed: 1, waiting: 0 });
+    expect(w.db.rows('openswarm_proofs').at(-1)?.detail).toBe(
+      'the host holds the files but was not seeding them (paused); seeding was started again'
+    );
+    expect(w.alpha.seeds.get(HASH)?.status).toBe('seeding');
+
+    // Started again, so the next period passes and the lease recovers.
+    at(32);
+    expect((await w.seeder.tick()).proofs.passed).toBe(1);
+    expect((await w.leases())[0].status).toBe('proven');
+  });
+
+  it('extends a seed limit that would fall short of the lease', async () => {
+    const { w } = await seeded();
+    const [lease] = await w.leases();
+    // Somebody shortened the limit to two hours from completion.
+    const seed = w.alpha.seeds.get(HASH);
+    if (seed) seed.seedTimeMs = 2 * HOUR;
+    at(26);
+    expect((await w.seeder.tick()).proofs.passed).toBe(1);
+    const after = w.alpha.seeds.get(HASH);
+    expect((after?.completedAt ?? 0) + (after?.seedTimeMs ?? 0)).toBeGreaterThanOrEqual(Date.parse(lease.endsAt) + SEED_MARGIN_HOURS * HOUR);
+  });
+
+  it('does not pass a host it cannot reach: it asks again, then fails the period', async () => {
+    const { w } = await seeded();
+    w.alpha.up = false;
+
+    // Early in the period: undecided. Nothing is reported either way.
+    at(26);
+    expect((await w.seeder.tick()).proofs).toEqual({ passed: 0, failed: 0, waiting: 1 });
+    expect(w.db.rows('openswarm_proofs')).toHaveLength(0);
+
+    // Still unreachable past the half of the period: that is a failure.
+    at(29);
+    expect((await w.seeder.tick()).proofs).toEqual({ passed: 0, failed: 1, waiting: 0 });
+    expect(w.db.rows('openswarm_proofs').at(-1)).toMatchObject({ passed: false, detail: 'the host did not answer in the first half of the period' });
+    expect((await w.leases())[0].earnedUsd).toBe('0.000000');
+  });
+
+  it('keeps a torrent it could not delete, and deletes it when the host is back', async () => {
+    const { w } = await seeded({ days: 1 });
+    at(48.5);
+    w.alpha.up = false;
+    expect(await w.seeder.tick()).toMatchObject({ settled: 1, released: 0, deleted: 0, deletesPending: 1 });
+    expect(w.db.rows('openswarm_house_leases')[0].status).toBe('held');
+
+    w.alpha.up = true;
+    expect(await w.seeder.tick()).toMatchObject({ released: 1, deleted: 1, deletesPending: 0 });
+    expect(w.alpha.has(HASH)).toBe(false);
+  });
+});
+
+describe('running it', () => {
+  it('shares one pass between two calls at once, so a lease is taken once', async () => {
+    const w = world();
+    const offerId = await request(w);
+    await w.pay(offerId);
+    at(25);
+    const [one, two] = await Promise.all([w.seeder.tick(), w.seeder.tick()]);
+    expect(one).toBe(two);
+    expect(await w.leases()).toHaveLength(1);
+    expect(w.alpha.adds).toHaveLength(1);
+  });
+
+  it('asks each host once per pass, however many leases it holds', async () => {
+    const w = world();
+    const first = await request(w);
+    const second = await request(w, { days: 3 });
+    await w.pay(first);
+    await w.pay(second);
+    at(25);
+    await w.seeder.tick();
+    w.alpha.finish(HASH, 'dataset', 2 * GIB);
+
+    at(26);
+    w.alpha.hits = [];
+    expect((await w.seeder.tick()).proofs.passed).toBe(2);
+    expect(w.alpha.hits.filter((path) => path === '/downloads')).toHaveLength(1);
+    expect(w.alpha.hits.filter((path) => path === '/health')).toHaveLength(1);
+  });
+
+  it('keeps going past one bad offer', async () => {
+    const w = world();
+    const good = await request(w);
+    await w.pay(good);
+    const bad = await request(w, { magnet: `magnet:?xt=urn:btih:${OTHER_HASH}` });
+    await w.pay(bad);
+    at(25);
+    // A stranger takes the second offer's only slot just after the market was read.
+    w.houseHub.listMarket = async (filter) => {
+      const rows = await hub.listMarket(filter);
+      w.db.rows('openswarm_leases').push({
+        id: 'sha256:stranger',
+        offer_id: bad,
+        seeder_key: `ed25519:${'c'.repeat(64)}`,
+        slot: 1,
+        status: 'proven',
+        created_at: new Date().toISOString(),
+      });
+      return rows;
+    };
+    const tick = await w.seeder.tick();
+    expect(tick.leasesTaken).toBe(1);
+    expect(tick.placed).toBe(1);
+    expect(tick.errors).toEqual([`offer ${bad}: that offer has no free slot`]);
+  });
+});
+
+/** `world().request` with the world passed in, so the tests above read in one line. */
+function request(w: ReturnType<typeof world>, overrides: Record<string, unknown> = {}): Promise<string> {
+  return w.request(overrides);
+}

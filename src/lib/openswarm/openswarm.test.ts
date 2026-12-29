@@ -31,6 +31,7 @@ import {
   verifiedBy,
   type SignedRecord,
 } from './records';
+import { generatePrivateKey, isPrivateKey, publicKeyOf, signRecord } from './signing';
 
 /* ------------------------------------------------------------- key fixtures */
 
@@ -119,6 +120,43 @@ describe('signatures', () => {
     expect(isKey(`ed25519:${'A'.repeat(64)}`)).toBe(false);
     expect(isKey('ed25519:tooshort')).toBe(false);
     expect(isKey(42)).toBe(false);
+  });
+});
+
+describe('signing with a key the server holds', () => {
+  it('signs exactly what the hub verifies, as the public key it derives', () => {
+    const privateKey = generatePrivateKey();
+    const key = publicKeyOf(privateKey);
+    expect(isKey(key)).toBe(true);
+    const draft = record('pay2seed.attestation', { requester: key, basis: 'own' });
+    const signature = signRecord(draft, privateKey);
+    expect(signature).toMatchObject({ alg: 'ed25519', key });
+    expect(verifiedBy({ ...draft, sigs: [signature] }, key)).toBe(true);
+    // The same signature under another type does not verify: the domain prefix again.
+    expect(verifiedBy({ ...draft, type: 'pay2seed.offer', sigs: [signature] } as SignedRecord, key)).toBe(false);
+  });
+
+  it('keeps a private key and a public key from being mistaken for each other', () => {
+    const privateKey = generatePrivateKey();
+    expect(isPrivateKey(privateKey)).toBe(true);
+    expect(isKey(privateKey)).toBe(false);
+    expect(isPrivateKey(publicKeyOf(privateKey))).toBe(false);
+    // A bad key is refused without being repeated in the error.
+    expect(() => publicKeyOf('hunter2-not-a-key')).toThrow('a signing key is 64 hex characters');
+  });
+
+  it('gives a seeder and the hub one definition of a lease request', async () => {
+    const { leaseRequestRecord } = await import('./service');
+    const privateKey = generatePrivateKey();
+    const seeder = publicKeyOf(privateKey);
+    const request = leaseRequestRecord('sha256:offer', seeder);
+    // The offer id and the seeder key, and nothing a caller did not sign (no timestamp).
+    expect(request).toEqual({ openswarm: '0.1', type: 'paid2seed.lease.request', offer: 'sha256:offer', seeder });
+    const sig = signRecord(request, privateKey).sig;
+    expect(verifiedBy({ ...request, sigs: [{ alg: 'ed25519', key: seeder, sig }] } as unknown as SignedRecord, seeder)).toBe(true);
+    // A signature for one offer does not take a lease on another.
+    const other = { ...leaseRequestRecord('sha256:other', seeder), sigs: [{ alg: 'ed25519', key: seeder, sig }] };
+    expect(verifiedBy(other as unknown as SignedRecord, seeder)).toBe(false);
   });
 });
 

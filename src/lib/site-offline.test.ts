@@ -111,6 +111,20 @@ describe('bittorrented.com offline, invite only', () => {
     expect(stillServed('/api/v1/me')).toBe(false);
   });
 
+  it('serves the OpenSwarm hub record and lets the house seeder cron reach its route', async () => {
+    // Both callers are machines with no member session: a protocol client reading
+    // who this hub is, and a scheduler carrying CRON_SECRET (the route checks it).
+    expect(stillServed('/.well-known/openswarm-hub.json')).toBe(true);
+    expect((await get('/.well-known/openswarm-hub.json')).status).not.toBe(307);
+    expect(stillServed('/api/cron/openswarm-house')).toBe(true);
+    expect((await get('/api/cron/openswarm-house')).status).not.toBe(401);
+    // Only that one cron path, and nothing of the market itself.
+    expect(stillServed('/api/cron/refresh-iptv')).toBe(false);
+    expect(stillServed('/api/openswarm/pay2seed/offers')).toBe(false);
+    expect((await get('/api/openswarm/pay2seed/offers')).status).toBe(401);
+    expect((await get('/swarm')).status).toBe(307);
+  });
+
   it('serves the Profullstack ring descriptor', async () => {
     expect(stillServed('/.well-known/openwebring.json')).toBe(true);
     expect((await get('/.well-known/openwebring.json')).status).not.toBe(307);

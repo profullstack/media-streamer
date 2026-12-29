@@ -7,14 +7,22 @@
  * files are reached only through our proxy under the name torlink reports for an
  * infohash the renter owns. The API shapes used:
  *
- *   POST /add      { magnet }               -> { ok, outcome: added|duplicate }
- *   POST /control  { id, action }           -> { ok } | 404 (actions: pause, resume, delete, ...)
+ *   POST /add      { magnet, seedTime? }    -> { ok, outcome: added|duplicate }
+ *   POST /control  { id, action, seedTime? }-> { ok } | 404 (actions: pause, resume, delete, seed-time, ...)
  *   GET  /downloads                         -> { downloads: [{id,name,status,progress,...}], seeds: [{id,name,status,...}] }
  *   files: GET <dir>/ -> { entries: [{name,type,size}] }; GET/HEAD <file> -> bytes, Accept-Ranges: bytes
  *
  * id is the lowercase hex infohash. A torrent moves from `downloads` to `seeds` when it
  * finishes, so "in seeds" is what complete means. /downloads reports no byte sizes, so a
  * finished torrent is measured on the file server.
+ *
+ * Seed time. Our daemons run with `--seed-time 2h`: two hours after a torrent finishes
+ * torlink stops seeding it (the files stay, and its `seeds` entry reads `paused`). A
+ * torrent that has to keep seeding carries its own limit, `seedTime` on /add or on the
+ * `seed-time` control action, counted from when the download finished. It is a number
+ * of seconds here; torlink also takes "30d" or "2h", and reads 0 as "never stop". /add
+ * ignores `seedTime` for a torrent the host already has (outcome `duplicate`), so a
+ * caller reusing a copy sets it with the control action instead.
  */
 
 import { buildSeedboxDirUrl, buildSeedboxFileUrl, filesAuthHeaders } from '@/lib/seedbox/files';
@@ -29,6 +37,13 @@ export interface TorlinkTorrent {
   peers: number;
   speed: number;
   complete: boolean;
+  /**
+   * A finished torrent's own seed limit in ms, when it has one (0 = never stop). Absent
+   * means the daemon-wide default applies, which torlink does not report.
+   */
+  seedTimeMs?: number;
+  /** When that own limit falls due (epoch ms), or null for a limit of 0. */
+  seedUntil?: number | null;
 }
 
 export interface FileEntry {
@@ -76,6 +91,18 @@ function cleanName(name: unknown): string | null {
   return n && n !== '(unknown)' ? n : null;
 }
 
+export type TorlinkAction = 'pause' | 'resume' | 'delete' | 'remove' | 'seed-time' | 'start-seed';
+
+/**
+ * A seed limit as torlink takes it: whole seconds, at least one. Zero is refused on
+ * purpose: to torlink it means "never stop seeding this", which nothing here should ask
+ * for by rounding a small number down.
+ */
+function seedTimeField(seconds: number | undefined): number | undefined {
+  if (seconds === undefined || !Number.isFinite(seconds)) return undefined;
+  return Math.max(1, Math.ceil(seconds));
+}
+
 export class TorlinkClient {
   constructor(
     private readonly conn: HostConnection,
@@ -120,6 +147,9 @@ export class TorlinkClient {
           peers: typeof s.peers === 'number' ? s.peers : 0,
           speed: 0,
           complete: true,
+          ...(typeof s.seedTimeMs === 'number'
+            ? { seedTimeMs: s.seedTimeMs, seedUntil: typeof s.seedUntil === 'number' ? s.seedUntil : null }
+            : {}),
         });
       }
       return map;
@@ -130,18 +160,28 @@ export class TorlinkClient {
     }
   }
 
-  /** POST /add. Pass the magnet through torlinkMagnet first: torlink 1.11 refuses some valid params. */
-  async add(magnet: string): Promise<{ ok: boolean; message: string }> {
+  /**
+   * POST /add. Pass the magnet through torlinkMagnet first: torlink 1.11 refuses some valid params.
+   * `seedTimeSeconds` is this torrent's own seed limit (see the note at the top); without it
+   * the daemon's default applies. `duplicate` says the host already had the torrent, in which
+   * case the seed time was NOT applied.
+   */
+  async add(
+    magnet: string,
+    options: { seedTimeSeconds?: number } = {}
+  ): Promise<{ ok: boolean; message: string; duplicate?: boolean }> {
     const t = withTimeout(15000);
     try {
+      const seedTime = seedTimeField(options.seedTimeSeconds);
       const res = await this.fetchImpl(`${this.conn.http.baseUrl}/add`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...buildAuthHeaders(this.conn.http) },
-        body: JSON.stringify({ magnet }),
+        body: JSON.stringify(seedTime === undefined ? { magnet } : { magnet, seedTime }),
         signal: t.signal,
       });
       if (!res.ok) return { ok: false, message: `The seedbox answered ${res.status}` };
-      return { ok: true, message: 'added' };
+      const body = (await res.json().catch(() => null)) as { outcome?: unknown } | null;
+      return { ok: true, message: 'added', duplicate: body?.outcome === 'duplicate' };
     } catch {
       return { ok: false, message: 'The seedbox could not be reached' };
     } finally {
@@ -149,14 +189,26 @@ export class TorlinkClient {
     }
   }
 
-  /** pause | resume | delete ... ; a 404 (already gone) counts as done. */
-  async control(infohash: string, action: 'pause' | 'resume' | 'delete' | 'remove'): Promise<boolean> {
+  /**
+   * pause | resume | delete ... ; a 404 (already gone) counts as done.
+   * `seed-time` sets this torrent's own seed limit to `seedTimeSeconds`, or clears it (back
+   * to the daemon's default) when none is given. `start-seed` seeds a finished torrent again
+   * after its limit stopped it.
+   */
+  async control(
+    infohash: string,
+    action: TorlinkAction,
+    options: { seedTimeSeconds?: number } = {}
+  ): Promise<boolean> {
     const t = withTimeout(8000);
     try {
+      const body: Record<string, unknown> = { id: infohash, action };
+      // An empty string is how torlink is told to drop a torrent's own limit.
+      if (action === 'seed-time') body.seedTime = seedTimeField(options.seedTimeSeconds) ?? '';
       const res = await this.fetchImpl(`${this.conn.http.baseUrl}/control`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...buildAuthHeaders(this.conn.http) },
-        body: JSON.stringify({ id: infohash, action }),
+        body: JSON.stringify(body),
         signal: t.signal,
       });
       return res.ok || res.status === 404;

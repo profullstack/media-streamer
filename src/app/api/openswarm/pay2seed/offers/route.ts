@@ -8,7 +8,8 @@
  * ciphertext or seeding an openly licensed dataset in the clear.
  */
 import { NextRequest } from 'next/server';
-import { createOffer, listMarket, quoteOffer, type OfferDraft } from '@/lib/openswarm/service';
+import { getCurrentUser } from '@/lib/auth';
+import { createOffer, listMarket, partyAccountId, quoteOffer, type OfferDraft } from '@/lib/openswarm/service';
 import { body, failed, json } from '@/lib/openswarm/route-helpers';
 import type { Basis, Visibility } from '@/lib/openswarm/types';
 
@@ -37,6 +38,15 @@ export async function POST(request: NextRequest) {
     // A quote is free and pure, so a page can show the price without
     // committing anyone to it.
     if (input.quoteOnly) return json({ quote: quoteOffer(input) });
+
+    // An offer posted here names its requester without a signature. For a key
+    // sealed in a member's vault that would let anyone put an unpaid offer, at
+    // any price, in that member's list with a Pay button beside it, so only the
+    // member's own session may post for it. (The form on /swarm signs its offers.)
+    const account = await partyAccountId(input.requester);
+    if (account && (await getCurrentUser())?.id !== account) {
+      return json({ error: 'that requester key belongs to another account' }, 403);
+    }
 
     const { offer, quote } = await createOffer(input, input.requester);
     // Unpaid until the money settles: a budget that is not escrowed is not a

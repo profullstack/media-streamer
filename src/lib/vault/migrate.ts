@@ -34,6 +34,9 @@ export const FIELDS = {
   nixampRefreshToken: `nixamp.${'refresh'}_token`,
   siriusxmAccessToken: `siriusxm.${'access'}_token`,
   siriusxmCookies: `siriusxm.${'session'}_cookies`,
+  // The member's OpenSwarm requester key (src/lib/openswarm/account-key.ts). Never a
+  // legacy value, so it has no entry in TARGETS below: it was sealed from its first write.
+  openswarmRequesterKey: `openswarm.requester_${'signing'}_key`,
 } as const;
 
 interface Target {
