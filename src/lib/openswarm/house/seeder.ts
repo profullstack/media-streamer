@@ -340,25 +340,33 @@ export function createHouseSeeder(deps: HouseDeps) {
   }
 
   /**
-   * Start a finished torrent again when its host has stopped seeding it.
+   * Keep a held, finished torrent seeding: make its own seed limit reach past
+   * the lease, then start it again if its host has stopped seeding it. On
+   * every pass, in that order.
    *
-   * The torlink on our hosts today (@profullstack/torlink 1.5.1) has no seed
-   * limit per torrent. It has one for the whole daemon, `--seed-time 2h`: two
-   * hours after a seed starts, the daemon stops it and its entry reads
-   * `paused`. The `seedTime` this module sends with /add is ignored there and
-   * the `seed-time` control action answers "unknown-action" (found by reading
-   * the installed build on 2026-12-29, the day before this would have gone
-   * live paying for two hours of seeding per lease). What that daemon does
-   * have is `start-seed`, which seeds a finished torrent again and gives it a
-   * fresh two hours.
+   * Our daemons run with `--seed-time 2h` and torlink's reaper counts from when
+   * the download FINISHED, not from when seeding last started. So `start-seed`
+   * alone does not buy two more hours: on a torrent already past the limit the
+   * reaper stops it again at its next sweep, thirty seconds at most. That is
+   * what a paid lease did on 2026-12-29 under @profullstack/torlink 1.5.1,
+   * which has no limit per torrent at all (`seedTime` on /add ignored, the
+   * `seed-time` action "unknown-action"): this function started it every five
+   * minutes, the daemon stopped it every time, and it seeded for about twenty
+   * seconds of each pass while the page said "started again automatically".
+   * The hosts were moved to 1.13.0 that day, which has the limit.
    *
-   * So the lease is kept alive from here instead: on every pass, a held torrent
-   * that is complete and not seeding is started again. With a pass every few
-   * minutes it is never stopped for longer than one interval. A newer torlink
-   * that honours the per-torrent limit simply never reaches the `paused` state,
-   * and this does nothing.
+   * The limit is asserted on every pass, not only when a verdict is due,
+   * because a torrent can lose it between verdicts: anything that adds the same
+   * torrent to the host again without a limit (a renter, a hand on the box)
+   * replaces its entry, and a proof period is a long time to seed in bursts.
+   * The limit goes first because a restart under a short limit is undone
+   * before anyone can connect.
+   *
+   * On a daemon that has no per-torrent limit the `seed-time` call fails, the
+   * restart does not hold, and the period fails in `probe`. That is the honest
+   * outcome: held but not served is not what was paid for.
    */
-  async function keepSeeding(row: HouseLease, pass: Pass, summary: HouseTickSummary): Promise<void> {
+  async function keepSeeding(row: HouseLease, lease: Lease, pass: Pass, summary: HouseTickSummary): Promise<void> {
     const host = pass.hosts.find((candidate) => candidate.id === row.hostId);
     const client = host ? deps.torlink(host) : null;
     if (!host || !client || !pass.up.has(host.id)) return;
@@ -381,7 +389,9 @@ export function createHouseSeeder(deps: HouseDeps) {
         })
         .catch(() => undefined);
     }
-    if (!entry || !entry.complete || entry.status === 'seeding') return;
+    if (!entry || !entry.complete) return;
+    await coverLease(client, row, entry, lease);
+    if (entry.status === 'seeding') return;
     if (await client.control(row.infohash, 'start-seed')) {
       summary.rearmed += 1;
       // What this pass read is now out of date for the verdict below.
@@ -456,7 +466,8 @@ export function createHouseSeeder(deps: HouseDeps) {
     }
     if (tooBig(bytes, offer.sizeBytes)) return { kind: 'fail', detail: oversize(bytes, offer.sizeBytes), facts: { ...facts, bytes } };
 
-    await coverLease(client, row, entry, lease);
+    // The torrent's seed limit was brought up to the lease by keepSeeding, which
+    // runs before this on every pass.
     if (entry.status !== 'seeding') {
       // Held but not served is not what was paid for, and it is also what the
       // daemon's own two hour limit looks like (see keepSeeding, which has just
@@ -483,7 +494,7 @@ export function createHouseSeeder(deps: HouseDeps) {
 
     const row = await repo.get(lease.id);
     // Every pass, verdict due or not: see keepSeeding.
-    if (row && row.status === 'held') await keepSeeding(row, pass, summary);
+    if (row && row.status === 'held') await keepSeeding(row, lease, pass, summary);
     // This period already has its verdict; the host is not asked for one again.
     if (row && row.lastPeriod !== null && row.lastPeriod >= period) return;
 

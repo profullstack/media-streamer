@@ -663,15 +663,20 @@ describe('verifying a period', () => {
   });
 
   /**
-   * The daemons our hosts run today (@profullstack/torlink 1.5.1): no seed limit
-   * per torrent, a two hour limit for the whole daemon, and `start-seed`. As first
-   * written, the house relied on a per-torrent limit those daemons do not have,
-   * so a lease would have seeded for two hours and then failed every period.
+   * What our hosts ran until 2026-12-29 (@profullstack/torlink 1.5.1): no seed
+   * limit per torrent, two hours for the whole daemon, counted from when the
+   * download finished. `start-seed` on a torrent past those two hours seeds
+   * until the daemon's next sweep and no longer, so nothing this module can send
+   * keeps a lease seeding there. This test used to say the opposite, against a
+   * fake whose `start-seed` stuck, and it passed while the first paid lease
+   * seeded for twenty seconds of every five minutes.
    */
-  it('keeps a lease seeding and proven on a daemon with only the two hour limit', async () => {
+  it('cannot keep a lease seeding on a daemon with no per-torrent limit, and fails the period rather than pass it', async () => {
     const w = world();
-    w.alpha.legacy = true;
-    w.beta.legacy = true;
+    for (const host of [w.alpha, w.beta]) {
+      host.legacy = true;
+      host.daemonSeedTimeMs = 2 * HOUR;
+    }
     const offerId = await request(w);
     await w.pay(offerId);
     at(25);
@@ -679,28 +684,78 @@ describe('verifying a period', () => {
     const holder = w.alpha.has(HASH) ? w.alpha : w.beta;
     holder.finish(HASH, 'dataset', 2 * GIB);
 
-    // Three days of passes. Every two hours the daemon stops the seed; a pass
-    // five minutes later starts it again. Every proof period still passes.
+    // Inside the daemon's two hours it seeds, and the first period passes.
+    at(26);
+    expect(await w.seeder.tick()).toMatchObject({ rearmed: 0, proofs: { passed: 1, failed: 0, waiting: 0 } });
+
+    // Past them, every pass starts it and the daemon has stopped it again by the next.
+    let rearmed = 0;
+    for (let pass = 0; pass < 40; pass += 1) {
+      at(27.5 + (pass * 5) / 60);
+      rearmed += (await w.seeder.tick()).rearmed;
+    }
+    expect(rearmed).toBe(40);
+    holder.reap();
+    expect(holder.seeds.get(HASH)?.status).toBe('paused');
+
+    // The next period is not passed on that: undecided at first, then failed.
+    at(31.5);
+    expect((await w.seeder.tick()).proofs).toEqual({ passed: 0, failed: 0, waiting: 1 });
+    at(34.5);
+    expect((await w.seeder.tick()).proofs).toEqual({ passed: 0, failed: 1, waiting: 0 });
+  });
+
+  it("keeps a lease seeding past the daemon's own two hour limit, because the torrent carries its own", async () => {
+    const w = world();
+    for (const host of [w.alpha, w.beta]) host.daemonSeedTimeMs = 2 * HOUR;
+    const offerId = await request(w);
+    await w.pay(offerId);
+    at(25);
+    expect(await w.seeder.tick()).toMatchObject({ leasesTaken: 1, placed: 1 });
+    const holder = w.alpha.has(HASH) ? w.alpha : w.beta;
+    holder.finish(HASH, 'dataset', 2 * GIB);
+
+    // Three days of passes: never stopped, never started again, every period passed.
     let failed = 0;
     let rearmed = 0;
-    for (let hour = 25.1; hour < 25 + 72; hour += 1) {
-      if (Math.floor(hour) % 2 === 0) holder.daemonLimit(HASH);
+    for (let hour = 25.5; hour < 25 + 72; hour += 0.5) {
       at(hour);
-      const first = await w.seeder.tick();
-      at(hour + 5 / 60);
-      const second = await w.seeder.tick();
-      failed += first.proofs.failed + second.proofs.failed;
-      rearmed += first.rearmed + second.rearmed;
+      const pass = await w.seeder.tick();
+      failed += pass.proofs.failed;
+      rearmed += pass.rearmed;
+      holder.reap();
       expect(holder.seeds.get(HASH)?.status).toBe('seeding');
     }
     expect(failed).toBe(0);
-    expect(rearmed).toBeGreaterThan(30);
+    expect(rearmed).toBe(0);
     const [lease] = await w.leases();
     expect(lease.status).toBe('proven');
     expect(lease.periodsFailed).toBe(0);
     expect(lease.periodsProven).toBeGreaterThanOrEqual(11);
-    // It never depended on the action this daemon does not have.
-    expect(holder.controls.filter((c) => c.action === 'start-seed').length).toBeGreaterThan(30);
+  });
+
+  it('puts back a seed limit the torrent lost between verdicts, on the next pass and before starting it again', async () => {
+    const { w } = await seeded();
+    w.alpha.daemonSeedTimeMs = 2 * HOUR;
+    at(26);
+    expect((await w.seeder.tick()).proofs.passed).toBe(1);
+
+    // Hours later and still in the same period, the same torrent is added to the
+    // host again without a limit (a renter, a hand on the box). torlink replaces
+    // its entry, the daemon's own two hours are long gone, and it is stopped.
+    at(29);
+    const seed = w.alpha.seeds.get(HASH);
+    if (seed) delete seed.seedTimeMs;
+    w.alpha.controls.length = 0;
+    // No verdict is due, and the limit is still put back: first, so that the
+    // restart is not undone by the daemon's next sweep.
+    expect(await w.seeder.tick()).toMatchObject({ rearmed: 1, proofs: { passed: 0, failed: 0, waiting: 0 } });
+    expect(w.alpha.controls.map((control) => control.action)).toEqual(['seed-time', 'start-seed']);
+
+    at(29 + 5 / 60);
+    expect(await w.seeder.tick()).toMatchObject({ rearmed: 0 });
+    w.alpha.reap();
+    expect(w.alpha.seeds.get(HASH)?.status).toBe('seeding');
   });
 
   it('extends a seed limit that would fall short of the lease', async () => {

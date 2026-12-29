@@ -26,12 +26,18 @@ export class FakeHost {
   /** Every add-API path asked for, in order, so a test can count requests. */
   hits: string[] = [];
   /**
-   * Behave like the torlink our hosts actually run (@profullstack/torlink 1.5.1):
-   * no seed limit per torrent. /add ignores `seedTime`, the `seed-time` control
-   * action is "unknown-action", and nothing reports seedTimeMs or seedUntil. The
-   * daemon-wide two hour limit is played by a test calling `daemonLimit`.
+   * Behave like the torlink our hosts ran until 2026-12-29 (@profullstack/torlink
+   * 1.5.1): no seed limit per torrent. /add ignores `seedTime`, the `seed-time`
+   * control action is "unknown-action", and nothing reports seedTimeMs or
+   * seedUntil. Give such a host a `daemonSeedTimeMs` and it behaves the way that
+   * daemon really does: see `reap`.
    */
   legacy = false;
+  /**
+   * The daemon's own `--seed-time`, in milliseconds; 0 is a daemon started
+   * without one. Our hosts run with two hours.
+   */
+  daemonSeedTimeMs = 0;
   /** `start-seed` is acknowledged but the torrent does not start (a broken copy). */
   stuck = false;
   /** Bytes every seed reports as uploaded. */
@@ -70,6 +76,25 @@ export class FakeHost {
     if (seed) seed.status = 'paused';
   }
 
+  /**
+   * torlink's seed reaper, which the real daemon runs every thirty seconds: a
+   * seeding torrent is stopped once it has been FINISHED for longer than its
+   * limit. The limit is the torrent's own when it has one and the daemon's
+   * otherwise, and the clock is when the download completed, never when seeding
+   * last started. That last part is the whole point of modelling it: on a
+   * daemon without per-torrent limits, `start-seed` on a torrent already past
+   * the daemon's limit seeds for at most one sweep and is stopped again. The
+   * fake runs a sweep before answering every request, which is as close to
+   * "within thirty seconds" as a test with a frozen clock gets.
+   */
+  reap(now = Date.now()): void {
+    for (const seed of this.seeds.values()) {
+      if (seed.status !== 'seeding') continue;
+      const limit = seed.seedTimeMs ?? this.daemonSeedTimeMs;
+      if (limit > 0 && now - seed.completedAt >= limit) seed.status = 'paused';
+    }
+  }
+
   /** The seed limit of the last /add or seed-time control for a torrent, in seconds. */
   lastSeedTime(hash: string): unknown {
     const set = [...this.controls].reverse().find((control) => control.id === hash && control.action === 'seed-time');
@@ -78,6 +103,7 @@ export class FakeHost {
 
   api(pathname: string, method: string, auth: string, body: Record<string, unknown>): Response {
     this.hits.push(pathname);
+    this.reap();
     if (pathname === '/health') return Response.json({ ok: true });
     if (auth !== `Bearer ${ADD_TOKEN}`) return Response.json({ error: 'unauthorized' }, { status: 401 });
 
