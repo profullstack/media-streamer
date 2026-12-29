@@ -56,6 +56,8 @@ describe('legal mode', () => {
       '/api/cast/token': 'live-tv',
       '/seedboxes': 'seedboxes',
       '/api/seedbox/add': 'seedboxes',
+      '/api/seedbox/own-seed': 'seedboxes',
+      '/api/seedbox/own-seed/own-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/0123456789abcdef0123456789abcdef01234567/files/0': 'seedboxes',
       '/api/seedbox/stream': 'seedboxes',
       '/api/account/seedbox': 'seedboxes',
       '/api/account/seedboxes/1': 'seedboxes',
