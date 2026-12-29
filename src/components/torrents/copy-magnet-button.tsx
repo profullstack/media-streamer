@@ -45,7 +45,7 @@ export function CopyMagnetButton({ magnetUri }: { magnetUri: string }): React.Re
     <button
       type="button"
       onClick={() => void copy()}
-      className="ml-2 inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-text-primary transition-colors hover:bg-bg-hover"
+      className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-text-primary transition-colors hover:bg-bg-hover"
       title="Copy this torrent's magnet link to the clipboard"
       aria-live="polite"
     >

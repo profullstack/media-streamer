@@ -16,6 +16,7 @@ import { ImageGalleryModal, MediaPlayerModal, PlaylistPlayerModal, SeedboxPlayer
 import { CommentsSection, TorrentVoting } from '@/components/comments';
 import { SeedboxSendButton } from '@/components/torrents';
 import { CopyMagnetButton } from '@/components/torrents/copy-magnet-button';
+import { ShareLinkButton } from '@/components/torrents/share-link-button';
 import { BroadcastWithNixampButton } from '@/components/nixamp/broadcast-button';
 import {
   ChevronRightIcon,
@@ -718,15 +719,19 @@ export default function TorrentDetailClient({ initialTorrent, initialFiles, torr
                   per-file download buttons in the file list below). */}
               {torrent.magnetUri ? (
                 <div className="mt-4">
-                  <a
-                    href={torrent.magnetUri}
-                    className="inline-flex items-center gap-2 rounded-lg bg-accent-primary px-4 py-2 text-sm font-medium text-white hover:bg-accent-primary/90 transition-colors"
-                    title="Open this torrent in your BitTorrent client to download all files at once"
-                  >
-                    <DownloadIcon size={18} />
-                    Download torrent
-                  </a>
-                  <CopyMagnetButton magnetUri={torrent.magnetUri} />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={torrent.magnetUri}
+                      className="inline-flex items-center gap-2 rounded-lg bg-accent-primary px-4 py-2 text-sm font-medium text-white hover:bg-accent-primary/90 transition-colors"
+                      title="Open this torrent in your BitTorrent client to download all files at once"
+                    >
+                      <DownloadIcon size={18} />
+                      Download torrent
+                    </a>
+                    <CopyMagnetButton magnetUri={torrent.magnetUri} />
+                    {/* Copy this page's own link, to send the torrent to someone */}
+                    <ShareLinkButton />
+                  </div>
                   {/* Push the torrent to a configured seedbox (operator-only) */}
                   <SeedboxSendButton
                     torrentId={torrentId}
@@ -734,7 +739,11 @@ export default function TorrentDetailClient({ initialTorrent, initialFiles, torr
                     torrentName={torrent.cleanTitle || cleanDisplayName(torrent.name)}
                   />
                 </div>
-              ) : null}
+              ) : (
+                <div className="mt-4">
+                  <ShareLinkButton />
+                </div>
+              )}
 
               {/* IMDB rating */}
               {(torrent as any).imdbRating ? <div className="mt-3 flex items-center gap-3">
