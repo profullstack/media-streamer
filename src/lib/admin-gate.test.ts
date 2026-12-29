@@ -11,7 +11,7 @@ vi.mock('@/lib/subscription/check', () => ({
   isSubscriptionActive: vi.fn(async (id: string) => ({ active: id === 'paid-1', tier: id === 'paid-1' ? 'premium' : 'trial', expired: id !== 'paid-1', trialExpired: id !== 'paid-1', expiresAt: null })),
 }));
 
-const { accessTokenOf, isAdminRequest, isSignInPath, requestAccess } = await import('./admin-gate');
+const { accessTokenOf, carryAccess, isAdminRequest, isSignInPath, requestAccess, resetAccessCache } = await import('./admin-gate');
 const { proxy } = await import('@/proxy');
 
 const cookies = (token?: string) => ({
@@ -37,6 +37,8 @@ function stubSupabase() {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+  resetAccessCache();
 });
 
 describe('admin gate', () => {
@@ -124,6 +126,90 @@ describe('admin gate', () => {
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'anon');
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('down'); }));
     expect(await isAdminRequest(cookies('unreachable-token'), null)).toBe(false);
+  });
+
+  describe('when Supabase does not answer', () => {
+    const MINUTE = 60_000;
+    /** Supabase answers for the admin until `down` is set; then it times out or errors. */
+    function flaky() {
+      vi.stubEnv('SUPABASE_URL', 'https://db.test');
+      vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'anon');
+      const state = { down: null as null | 'throws' | 503, calls: 0 };
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_url: string, init?: RequestInit) => {
+          state.calls += 1;
+          if (state.down === 'throws') throw new Error('timeout');
+          if (state.down === 503) return new Response('upstream connect error', { status: 503 });
+          const auth = new Headers(init?.headers).get('authorization');
+          return auth === 'Bearer admin-token' || auth === 'Bearer admin-token-2' ? Response.json({ id: 'admin-1' }) : new Response('{}', { status: 401 });
+        })
+      );
+      return state;
+    }
+    const ADMIN = { member: true, admin: true, paid: true };
+    const NOBODY = { member: false, admin: false, paid: false };
+
+    it('does not remember a timeout as "not a member": the next request asks again and gets in', async () => {
+      const supabase = flaky();
+      supabase.down = 'throws';
+      expect(await requestAccess(cookies('admin-token'), null)).toEqual(NOBODY);
+      // Supabase is back a moment later. A cached "nobody" would have lasted a minute.
+      supabase.down = null;
+      expect(await requestAccess(cookies('admin-token'), null)).toEqual(ADMIN);
+    });
+
+    it('keeps a signed-in admin signed in through an outage, by timeout or by 5xx', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const supabase = flaky();
+      expect(await requestAccess(cookies('admin-token'), null)).toEqual(ADMIN);
+
+      // The minute's cache runs out while Supabase is not answering.
+      vi.setSystemTime(Date.now() + 2 * MINUTE);
+      supabase.down = 'throws';
+      expect(await requestAccess(cookies('admin-token'), null)).toEqual(ADMIN);
+      supabase.down = 503;
+      expect(await requestAccess(cookies('admin-token'), null)).toEqual(ADMIN);
+      // Each of those asked Supabase again: the outage answer is never cached.
+      expect(supabase.calls).toBe(3);
+
+      // Not for ever: fifteen minutes after Supabase last vouched for it, it is nobody.
+      vi.setSystemTime(Date.now() + 14 * MINUTE);
+      expect(await requestAccess(cookies('admin-token'), null)).toEqual(NOBODY);
+    });
+
+    it('gives a token nobody ever vouched for nothing, outage or not', async () => {
+      const supabase = flaky();
+      supabase.down = 'throws';
+      expect(await requestAccess(cookies('forged-token'), null)).toEqual(NOBODY);
+      expect(await isAdminRequest(cookies('forged-token'), null)).toBe(false);
+    });
+
+    it('lets a "no" from Supabase end what an outage was keeping', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const supabase = flaky();
+      expect(await requestAccess(cookies('admin-token'), null)).toEqual(ADMIN);
+      vi.setSystemTime(Date.now() + 2 * MINUTE);
+      // Signed out everywhere: Supabase now refuses the token.
+      vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 401 })));
+      expect(await requestAccess(cookies('admin-token'), null)).toEqual(NOBODY);
+      vi.setSystemTime(Date.now() + 2 * MINUTE);
+      vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('timeout'); }));
+      expect(await requestAccess(cookies('admin-token'), null)).toEqual(NOBODY);
+      expect(supabase.calls).toBe(1);
+    });
+
+    it('carries what was known of a session to the token it was refreshed into', async () => {
+      const supabase = flaky();
+      expect(await requestAccess(cookies('admin-token'), null)).toEqual(ADMIN);
+      // The proxy refreshed the session; Supabase stops answering before the new token is checked.
+      carryAccess('admin-token', 'admin-token-2');
+      supabase.down = 'throws';
+      expect(await requestAccess(cookies('admin-token-2'), null)).toEqual(ADMIN);
+      // A token with no history behind it gets nothing from the carry.
+      carryAccess('forged-token', 'forged-token-2');
+      expect(await requestAccess(cookies('forged-token-2'), null)).toEqual(NOBODY);
+    });
   });
 
   it('lets an admin in on an hour-old login: the session is refreshed first, then checked', async () => {

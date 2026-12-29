@@ -22,7 +22,7 @@ import { CAST_TOKEN_PARAM, isCastablePath, verifyCastToken } from '@/lib/cast/to
 import { SITE_OFFLINE, offlineResponse, openWhileInviteOnly, stillServed } from '@/lib/site-offline';
 import { signupsOpen } from '@/lib/open-signups';
 import { LEGAL_MODE, goneResponse, legallyServed, paidFeatureFor, upgradeResponse } from '@/lib/legal-mode';
-import { type Access, castAccess, isSignInPath, requestAccess } from '@/lib/admin-gate';
+import { type Access, accessTokenOf, carryAccess, castAccess, isSignInPath, requestAccess } from '@/lib/admin-gate';
 
 // =============================================================================
 // Rate Limiting (in-memory sliding window)
@@ -593,6 +593,13 @@ export async function proxy(request: NextRequest): Promise<Response> {
   const cookies = session?.value
     ? { get: (name: string) => (name === 'sb-auth-token' ? { value: session.value } : request.cookies.get(name)) }
     : request.cookies;
+  // A session just refreshed is the same account under a new token: what the gate knew of
+  // the old one is its fallback for the new one if Supabase does not answer (admin-gate.ts).
+  if (session?.value) {
+    const before = accessTokenOf(request.cookies, null);
+    const after = accessTokenOf(cookies, null);
+    if (before && after && before !== after) carryAccess(before, after);
+  }
   let access: Access | undefined;
   // A Chromecast casting for a member carries no cookie, only a signed cast token.
   const whoIs = async (): Promise<Access> => {

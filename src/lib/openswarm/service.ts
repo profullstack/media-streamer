@@ -59,6 +59,32 @@ export class HubError extends Error {
 
 /** Hours a public claim is visible before it can be listed (pay2seed §3.3). */
 export const CLAIM_WINDOW_HOURS = Number(process.env.OPENSWARM_CLAIM_HOURS ?? 24);
+/**
+ * The bases that do not depend on who is asking: anyone may share an openly
+ * licensed or public domain work, so there is nobody whose claim a second
+ * claimant could be taking. registerAttestation already lets a second key
+ * claim an infohash on these bases for the same reason.
+ */
+export const OPEN_BASES: readonly Basis[] = ['open-license', 'public-domain'];
+/**
+ * A public claim on an open basis does not wait: it is listed, and can be
+ * seeded, as soon as its offer is paid for (Anthony, 2026-12-29: "it should
+ * start seeding immediately on our torlinks boxes"). The window exists so the
+ * holder of an `own` or `licensed` work can void a stranger's claim before
+ * anyone is paid to seed it; a notice voids a claim on any basis at any time,
+ * window or not (voidAttestation), and takes its offers and leases with it.
+ */
+const OPEN_CLAIM_HOURS_ENV = 'OPENSWARM_OPEN_CLAIM_HOURS';
+
+/**
+ * How long a public claim on this basis waits before it can be listed.
+ * `OPENSWARM_OPEN_CLAIM_HOURS` gives the open bases a window again; it is read
+ * by name at run time, so the answer is the running server's, not the build's.
+ */
+export function claimHoursFor(basis: Basis): number {
+  const hours = OPEN_BASES.includes(basis) ? Number(process.env[OPEN_CLAIM_HOURS_ENV] ?? 0) : CLAIM_WINDOW_HOURS;
+  return Number.isFinite(hours) && hours > 0 ? hours : 0;
+}
 /** A seeder needs at least this standing to take a lease. */
 export const MIN_SEEDER_STANDING = Number(process.env.OPENSWARM_MIN_STANDING ?? 0);
 export const MAX_OFFER_DAYS = 365;
@@ -315,19 +341,53 @@ export async function registerAttestation(body: unknown): Promise<{ attestation:
     readme_sha256: readmeSha256,
     record: asJson(record),
     status: isPublic ? 'claimed' : 'honoured',
-    claim_window_ends_at: isPublic ? new Date(now + CLAIM_WINDOW_HOURS * 3_600_000).toISOString() : null,
+    claim_window_ends_at: isPublic ? new Date(now + claimHoursFor(basis) * 3_600_000).toISOString() : null,
     honoured_at: isPublic ? null : new Date(now).toISOString(),
   };
 
   const { data, error } = await db().from('openswarm_attestations').upsert(row, { onConflict: 'id' }).select('*').single();
   if (error) throw new HubError(`could not register the attestation: ${error.message}`, 500);
   if (!isPublic) await bumpParty(requester, { honoured: 1 });
+  // A claim with no window is honoured here rather than on the next pass, so
+  // its offer's term starts when it is written and it is listed once paid for.
+  // It goes through the same guarded step as a due claim: an infohash somebody
+  // else already holds leaves this one `claimed`, exactly as before.
+  if (isPublic && data.status === 'claimed' && claimHoursFor(basis) === 0) {
+    if (await honourClaim(id, requester, new Date(now))) {
+      const honoured = await getAttestation(id);
+      if (honoured) return { attestation: honoured, id };
+    }
+  }
   return { attestation: toAttestation(data), id };
 }
 
 export async function getAttestation(id: string): Promise<Attestation | null> {
   const { data } = await db().from('openswarm_attestations').select('*').eq('id', id).maybeSingle();
   return data ? toAttestation(data) : null;
+}
+
+/**
+ * Move one claim to honoured. False when it did not move: a notice voided it
+ * since it was read, or the infohash is already held (one honoured claim per
+ * infohash, the partial unique index in the migration), which is said in the
+ * log and leaves the claim `claimed`.
+ */
+async function honourClaim(id: string, requesterKey: string, now: Date): Promise<boolean> {
+  const { data: moved, error: failed } = await db()
+    .from('openswarm_attestations')
+    .update({ status: 'honoured', honoured_at: now.toISOString() })
+    .eq('id', id)
+    // Only a claim: a notice may have voided it since it was read.
+    .eq('status', 'claimed')
+    .select('id')
+    .maybeSingle();
+  if (failed) {
+    console.warn('[openswarm] a due claim could not be honoured', id, failed.message);
+    return false;
+  }
+  if (!moved) return false;
+  await bumpParty(requesterKey, { honoured: 1 });
+  return true;
 }
 
 /**
@@ -340,33 +400,42 @@ export async function getAttestation(id: string): Promise<Attestation | null> {
  * nothing for anybody from then on. A claim that cannot be honoured because the
  * infohash is already held now stays `claimed` and is said so in the log, and
  * every other claim still moves.
+ *
+ * A claim on an open basis is due whatever its stored window says, when those
+ * bases have no window (claimHoursFor): the ones written while every public
+ * claim waited a day are not left waiting it out.
  */
 export async function honourDueClaims(now = new Date()): Promise<number> {
-  const { data: due, error } = await db()
+  const due = new Map<string, { requesterKey: string; createdAt: string }>();
+  const collect = (rows: Array<Record<string, unknown>> | null): void => {
+    for (const row of rows ?? []) due.set(String(row.id), { requesterKey: String(row.requester_key), createdAt: String(row.created_at) });
+  };
+  const { data: windowOver, error } = await db()
     .from('openswarm_attestations')
-    .select('id, requester_key')
+    .select('id, requester_key, created_at')
     .eq('status', 'claimed')
     .lt('claim_window_ends_at', now.toISOString())
     .order('created_at', { ascending: true })
     .limit(500);
   if (error) return 0;
-  let honoured = 0;
-  for (const claim of due ?? []) {
-    const { data: moved, error: failed } = await db()
+  collect(windowOver as Array<Record<string, unknown>> | null);
+  const noWindow = OPEN_BASES.filter((basis) => claimHoursFor(basis) === 0);
+  if (noWindow.length > 0) {
+    const { data: open } = await db()
       .from('openswarm_attestations')
-      .update({ status: 'honoured', honoured_at: now.toISOString() })
-      .eq('id', String(claim.id))
-      // Only a claim: a notice may have voided it since it was read.
+      .select('id, requester_key, created_at')
       .eq('status', 'claimed')
-      .select('id')
-      .maybeSingle();
-    if (failed) {
-      console.warn('[openswarm] a due claim could not be honoured', String(claim.id), failed.message);
-      continue;
-    }
-    if (!moved) continue;
-    honoured += 1;
-    await bumpParty(String(claim.requester_key), { honoured: 1 });
+      .eq('visibility', 'public')
+      .in('basis', [...noWindow])
+      .order('created_at', { ascending: true })
+      .limit(500);
+    collect(open as Array<Record<string, unknown>> | null);
+  }
+  // Oldest first across both reads: the earlier claim on an infohash is the one honoured.
+  const ordered = [...due.entries()].sort((a, b) => a[1].createdAt.localeCompare(b[1].createdAt));
+  let honoured = 0;
+  for (const [id, claim] of ordered) {
+    if (await honourClaim(id, claim.requesterKey, now)) honoured += 1;
   }
   return honoured;
 }
@@ -1082,6 +1151,8 @@ export function hubRecord(requestOrigin: string): Record<string, unknown> {
       base: `${origin}/api/openswarm/pay2seed`,
       bases: BASES,
       claimHours: CLAIM_WINDOW_HOURS,
+      // Per basis, for the ones that differ from claimHours.
+      claimHoursByBasis: Object.fromEntries(OPEN_BASES.map((basis) => [basis, claimHoursFor(basis)])),
       minStanding: MIN_SEEDER_STANDING,
       verifiers: ['hub'],
       maxDays: MAX_OFFER_DAYS,

@@ -25,6 +25,8 @@ export const OPEN_SIGNUPS_KEY = 'open_signups';
 const CACHE_MS = 15_000;
 /** A slow database answers "invite only" rather than holding up the page. */
 const READ_TIMEOUT_MS = 3000;
+/** After a read that failed, how soon the next request tries again. */
+const FAILED_READ_RETRY_MS = 2000;
 
 export interface OpenSignupsState {
   open: boolean;
@@ -74,7 +76,9 @@ export function resetOpenSignupsCache(): void {
  */
 export async function signupsOpen(client?: AnyClient): Promise<boolean> {
   if (cached && cached.until > Date.now()) return cached.open;
-  let open = false;
+  // A read that fails keeps the last answer that was actually read: a slow database is
+  // not somebody switching signups off. With nothing read yet, it is still "invite only".
+  let open = cached?.open ?? false;
   try {
     const read = readOpenSignups(client ?? (getServerClient() as AnyClient));
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -87,7 +91,9 @@ export async function signupsOpen(client?: AnyClient): Promise<boolean> {
       clearTimeout(timer);
     }
   } catch {
-    open = false;
+    // Keep `open` as it was; ask again soon rather than after the full cache time.
+    cached = { open, until: Date.now() + FAILED_READ_RETRY_MS };
+    return open;
   }
   cached = { open, until: Date.now() + CACHE_MS };
   return open;

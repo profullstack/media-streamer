@@ -40,6 +40,7 @@ import { totalWithFee } from './lanes';
 import { OPENSWARM_VERSION, sha256Hex, toMicros } from './records';
 import {
   CLAIM_WINDOW_HOURS,
+  claimHoursFor,
   HubError,
   MAX_OFFER_DAYS,
   bindOfferPayment,
@@ -76,11 +77,17 @@ const MAX_TRACKERS = 20;
  * hub's own rules (the header of service.ts, `acceptsTakedown` in
  * registerAttestation, voidAttestation), said to a person.
  */
-export function consentText(claimHours: number = CLAIM_WINDOW_HOURS): string {
+export function consentText(claimHours: number = CLAIM_WINDOW_HOURS, openHours: number = claimHoursFor('open-license')): string {
+  const hours = (count: number): string => `${count} ${count === 1 ? 'hour' : 'hours'}`;
+  const wait =
+    openHours === claimHours
+      ? `It waits ${hours(claimHours)} before it is listed, and in that time or later a notice can void it. `
+      : `${openHours > 0 ? `A claim on an open licence or the public domain waits ${hours(openHours)} before it is listed` : 'A claim on an open licence or the public domain is listed as soon as it is paid for'}; ` +
+        `any other claim waits ${hours(claimHours)} first. A notice can void it at any time, before or after. `;
   return (
     'I am the one putting this on the swarm, and I may share it on the basis I chose. ' +
     'My claim is signed with my key and is public. ' +
-    `It waits ${claimHours} hours before it is listed, and in that time or later a notice can void it. ` +
+    wait +
     'I accept takedown: a voided claim takes every offer and lease on it with it.'
   );
 }
@@ -292,7 +299,7 @@ export function quoteHire(request: HireRequest, env: EnvReader = processEnv): Hi
     feeUsd: quote.feeUsd,
     totalUsd: quote.totalUsd,
     chargeUsd: chargeUsd(quote.totalUsd),
-    claimHours: CLAIM_WINDOW_HOURS,
+    claimHours: claimHoursFor(request.basis),
     house: {
       takes: verdict.ok,
       reason: verdict.ok

@@ -16,7 +16,10 @@
  * The pool rules are the seedbox rental's (2026-12-29): one physical copy per
  * torrent and no redundancy, a host must answer /health to be used, a host that
  * already holds the infohash (for a lease or for a renter) is used instead of
- * downloading it again, and otherwise a live host is picked at random.
+ * downloading it again, and otherwise the live hosts take turns: each new
+ * torrent goes to the host after the one that got the last (Anthony,
+ * 2026-12-29: "make it automatic round robin so it rotates through"). Nobody
+ * accepts a request by hand; a host that is down just misses its turn.
  *
  * Who is checking whom. The verdict in step 4 comes from the host's own
  * torlink, and both the hub and the seeder are ours, so this is the hub
@@ -26,7 +29,7 @@
  * the same for an outside seeder, and it is not built.
  *
  * Everything outside this file is injected (the hub's functions, the pool, the
- * torlink client, the clock, the random source, the env), so the tests drive a
+ * torlink client, the clock, the env), so the tests drive a
  * whole lease through fakes and never touch a daemon, a port or the database.
  */
 import type { EnvReader, RentalHost } from '@/lib/seedbox/rental/hosts';
@@ -121,8 +124,6 @@ export interface HouseDeps {
   /** Does the host answer its /health right now? */
   isUp: (host: RentalHost) => Promise<boolean>;
   now: () => Date;
-  /** 0 <= n < 1, for choosing among equal hosts. */
-  random: () => number;
   env: EnvReader;
   log?: (message: string) => void;
 }
@@ -214,9 +215,26 @@ export function createHouseSeeder(deps: HouseDeps) {
     return { ...emptySummary(), ran: false, reason };
   }
 
-  function anyOf<T>(items: T[]): T | null {
-    if (items.length === 0) return null;
-    return items[Math.min(items.length - 1, Math.floor(deps.random() * items.length))] ?? null;
+  /**
+   * The host the house's last lease went to: where the round robin stands.
+   * Read from the table once a pass (so the turn survives a restart and is the
+   * same whichever process runs the pass), then kept here as leases are placed,
+   * so two placed in one pass never depend on how their rows are ordered.
+   */
+  let turnAfter: string | null | undefined;
+
+  /**
+   * Whose turn it is among the live hosts: the one after the host that got the
+   * last lease, in a fixed order (by id), wrapping at the end. A host that is
+   * down is skipped and keeps its place in the order.
+   */
+  async function nextInTurn(live: RentalHost[]): Promise<RentalHost | null> {
+    if (live.length === 0) return null;
+    const order = [...live].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    if (turnAfter === undefined) turnAfter = await repo.lastPlacedHostId();
+    const last = turnAfter;
+    if (last === null) return order[0] ?? null;
+    return order.find((host) => host.id > last) ?? order[0] ?? null;
   }
 
   /** The house party, registered as a bit with somewhere to be paid, on first use. */
@@ -234,8 +252,7 @@ export function createHouseSeeder(deps: HouseDeps) {
 
   /**
    * Where a torrent goes: the live host that already holds it for a lease, else
-   * the one that holds it for a renter, else any live host at random. The same
-   * rule as hostForTorrent in the rental service, with leases ahead of renters.
+   * the one that holds it for a renter, else the live host whose turn it is.
    */
   async function chooseHost(infohash: string, live: RentalHost[]): Promise<RentalHost | null> {
     const byId = (id: string): RentalHost | undefined => live.find((host) => host.id === id);
@@ -247,7 +264,7 @@ export function createHouseSeeder(deps: HouseDeps) {
       const host = rented.status === 'conflict' ? undefined : byId(rented.hostId);
       if (host) return host;
     }
-    return anyOf(live);
+    return nextInTurn(live);
   }
 
   /** Everybody else who needs this torrent kept on this host. */
@@ -298,6 +315,7 @@ export function createHouseSeeder(deps: HouseDeps) {
       await client.control(infohash, 'start-seed');
     }
     await repo.place({ leaseId: lease.id, offerId: offer.id, hostId: host.id, infohash, seedTimeSeconds });
+    turnAfter = host.id;
     summary.placed += 1;
   }
 
@@ -515,6 +533,7 @@ export function createHouseSeeder(deps: HouseDeps) {
 
     const summary = emptySummary();
     const at = deps.now();
+    turnAfter = undefined;
     const guard = async (what: string, work: () => Promise<void>): Promise<void> => {
       try {
         await work();
