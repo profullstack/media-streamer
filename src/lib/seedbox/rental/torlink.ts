@@ -144,6 +144,13 @@ export type TorlinkAction = 'pause' | 'resume' | 'delete' | 'remove' | 'seed-tim
  * purpose: to torlink it means "never stop seeding this", which nothing here should ask
  * for by rounding a small number down.
  */
+/**
+ * The one way to ask for no limit: a caller says `forever`, by name. It is the owner's
+ * own torrent on the owner's own box (src/lib/seedbox/own-seed.ts), never a number that
+ * happened to round down.
+ */
+const SEED_FOREVER = 0;
+
 function seedTimeField(seconds: number | undefined): number | undefined {
   if (seconds === undefined || !Number.isFinite(seconds)) return undefined;
   return Math.max(1, Math.ceil(seconds));
@@ -245,13 +252,13 @@ export class TorlinkClient {
   async control(
     infohash: string,
     action: TorlinkAction,
-    options: { seedTimeSeconds?: number } = {}
+    options: { seedTimeSeconds?: number; forever?: boolean } = {}
   ): Promise<boolean> {
     const t = withTimeout(8000);
     try {
       const body: Record<string, unknown> = { id: infohash, action };
       // An empty string is how torlink is told to drop a torrent's own limit.
-      if (action === 'seed-time') body.seedTime = seedTimeField(options.seedTimeSeconds) ?? '';
+      if (action === 'seed-time') body.seedTime = options.forever ? SEED_FOREVER : (seedTimeField(options.seedTimeSeconds) ?? '');
       const res = await this.fetchImpl(`${this.conn.http.baseUrl}/control`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...buildAuthHeaders(this.conn.http) },
@@ -354,6 +361,26 @@ export class TorlinkClient {
     );
   }
 
+  /**
+   * POST /add with the .torrent itself instead of a magnet, so the host starts from the
+   * metadata and only has to find the data. `forever` gives the torrent a seed limit of
+   * zero, which torlink reads as "never stop". `duplicate` means the host already had it,
+   * in which case the limit was NOT applied (set it with `control`).
+   */
+  async addTorrent(
+    torrentBase64: string,
+    options: { seedTimeSeconds?: number; forever?: boolean } = {}
+  ): Promise<{ ok: boolean; message: string; duplicate?: boolean }> {
+    const seedTime = options.forever ? SEED_FOREVER : seedTimeField(options.seedTimeSeconds);
+    const answer = await this.uploadCall(
+      '/add',
+      { method: 'POST', json: seedTime === undefined ? { torrent: torrentBase64 } : { torrent: torrentBase64, seedTime }, timeoutMs: 20000 },
+      (body) => ({ outcome: typeof body.outcome === 'string' ? body.outcome : 'added' })
+    );
+    if (!answer.ok) return { ok: false, message: answer.status === 0 ? 'The seedbox could not be reached' : `The seedbox answered ${answer.status}` };
+    return { ok: true, message: 'added', duplicate: answer.value.outcome === 'duplicate' };
+  }
+
   /** Where a registered upload stands; 404 when the host does not know the torrent (or is too old to). */
   async uploadStatus(infohash: string): Promise<UploadAnswer<UploadListing>> {
     return this.uploadCall(`/upload/${infohash}`, { method: 'GET', timeoutMs: 8000 }, (body) => toListing(body));
@@ -379,8 +406,11 @@ export class TorlinkClient {
   }
 
   /** Add the torrent over the uploaded files. `outcome` is `added`, or `duplicate` when the host had already finished it. */
-  async uploadFinish(infohash: string, options: { seedTimeSeconds?: number } = {}): Promise<UploadAnswer<{ outcome: string }>> {
-    const seedTime = seedTimeField(options.seedTimeSeconds);
+  async uploadFinish(
+    infohash: string,
+    options: { seedTimeSeconds?: number; forever?: boolean } = {}
+  ): Promise<UploadAnswer<{ outcome: string }>> {
+    const seedTime = options.forever ? SEED_FOREVER : seedTimeField(options.seedTimeSeconds);
     return this.uploadCall(
       `/upload/${infohash}/finish`,
       { method: 'POST', json: seedTime === undefined ? {} : { seedTime }, timeoutMs: 30000 },

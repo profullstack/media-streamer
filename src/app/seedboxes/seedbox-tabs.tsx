@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { DownloadIcon, PlusIcon, SettingsIcon, CreditCardIcon } from '@/components/ui/icons';
 import { AddTorrent } from './add-torrent';
+import { SeedMyFiles } from './seed-my-files';
 import { SeedboxManager } from './seedbox-manager';
 import { TorlinkStatus } from './torlink-status';
 import { RentOut } from './rent-out';
@@ -70,7 +71,12 @@ export function SeedboxTabs(): React.ReactElement {
         {tab === 'start' && <QuickStart onReady={() => setTab('add')} onRent={() => setTab('hosted')} />}
         {tab === 'hosted' && <HostedSeedbox />}
         {tab === 'setup' && <SeedboxManager />}
-        {tab === 'add' && <AddTorrent />}
+        {tab === 'add' && (
+          <div className="space-y-6">
+            <AddTorrent />
+            <SeedMyFiles />
+          </div>
+        )}
         {tab === 'status' && <TorlinkStatus />}
         {tab === 'rent' && <RentOut />}
       </div>

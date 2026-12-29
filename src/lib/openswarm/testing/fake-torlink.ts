@@ -264,7 +264,9 @@ export class FakeHost {
     if (pathname === '/upload' || pathname.startsWith('/upload/')) return this.upload(pathname, method, body, raw);
 
     if (method === 'POST' && pathname === '/add') {
-      const magnet = String(body.magnet ?? '');
+      // A .torrent in the body is read for its infohash, as torlink does; the add is recorded under that hash.
+      const posted = typeof body.torrent === 'string' ? this.hashOf(body.torrent) : '';
+      const magnet = posted ? `magnet:?xt=urn:btih:${posted}` : String(body.magnet ?? '');
       const hash = /btih:([0-9a-f]{40})/i.exec(magnet)?.[1]?.toLowerCase();
       if (!hash) return Response.json({ error: 'invalid magnet or info hash' }, { status: 400 });
       this.adds.push({ magnet, seedTime: body.seedTime });
