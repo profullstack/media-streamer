@@ -12,7 +12,7 @@ export default function PrivacyPage(): React.ReactElement {
       <div className="mx-auto max-w-3xl space-y-8">
         <div>
           <h1 className="text-3xl font-bold text-text-primary">Privacy Policy</h1>
-          <p className="mt-2 text-text-muted">Last updated: December 2024</p>
+          <p className="mt-2 text-text-muted">Last updated: December 2026</p>
         </div>
 
         <div className="prose prose-invert max-w-none space-y-6">
@@ -69,6 +69,7 @@ export default function PrivacyPage(): React.ReactElement {
               <li>To provide and maintain our service</li>
               <li>To authenticate users and manage accounts</li>
               <li>To process payments and manage subscriptions</li>
+              <li>To email you about your account and, unless you unsubscribe, news and updates about the service</li>
               <li>To improve and optimize our service</li>
               <li>To detect and prevent fraud or abuse</li>
               <li>To comply with legal obligations</li>
@@ -124,6 +125,7 @@ export default function PrivacyPage(): React.ReactElement {
               <li>Data portability</li>
               <li>Objection to processing</li>
               <li>Withdrawal of consent</li>
+              <li>Opting out of news and update emails at any time, with the unsubscribe link in each one</li>
             </ul>
           </section>
 

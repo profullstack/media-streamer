@@ -13,7 +13,7 @@ export default function TermsPage(): React.ReactElement {
       <div className="mx-auto max-w-3xl space-y-8">
         <div>
           <h1 className="text-3xl font-bold text-text-primary">Terms of Service</h1>
-          <p className="mt-2 text-text-muted">Last updated: December 2024</p>
+          <p className="mt-2 text-text-muted">Last updated: December 2026</p>
         </div>
 
         <div className="prose prose-invert max-w-none space-y-6">
@@ -51,6 +51,14 @@ export default function TermsPage(): React.ReactElement {
             <p className="text-text-secondary">
               We reserve the right to suspend or terminate your account at any time for violation of these Terms
               or for any other reason at our sole discretion.
+            </p>
+
+            <h3 className="text-lg font-medium text-text-primary" id="email">3.4 Email From Us</h3>
+            <p className="text-text-secondary">
+              We may email you at the address on your account about your account and the Service, including
+              news and updates such as new features. Every news and update email has a link to unsubscribe
+              in one click. Unsubscribing does not close your account, and it does not stop the emails we
+              have to send about it, such as receipts, security notices and changes to these Terms.
             </p>
           </section>
 
