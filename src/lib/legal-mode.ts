@@ -138,7 +138,16 @@ export const PAID_FEATURES: PaidFeature[] = [
     blurb: 'Connect your own seedbox, send it torrents and stream the files straight from it.',
     href: '/seedboxes',
     // /api/seedbox/rental: our own seedbox, prepaid per GB (src/lib/seedbox/rental).
-    prefixes: ['/seedboxes', '/api/account/seedbox', '/api/account/seedboxes', '/api/seedbox/add', '/api/seedbox/stream', '/api/seedbox/rental'],
+    // /api/seedbox/own-seed: a member's own files, uploaded to their own box (src/lib/seedbox/own-seed.ts).
+    prefixes: [
+      '/seedboxes',
+      '/api/account/seedbox',
+      '/api/account/seedboxes',
+      '/api/seedbox/add',
+      '/api/seedbox/stream',
+      '/api/seedbox/rental',
+      '/api/seedbox/own-seed',
+    ],
   },
   {
     // Hire a seeder (Anthony, 2026-12-29: "this was hire a seeder ... do that"). The swarm
