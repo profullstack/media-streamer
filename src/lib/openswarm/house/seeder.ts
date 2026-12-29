@@ -152,6 +152,19 @@ export interface HouseTickSummary {
 
 type Verdict = { kind: 'pass' | 'fail' | 'wait'; detail: string; facts?: Record<string, unknown> };
 
+/**
+ * What one pass knows about the pool. Liveness and each host's torrent list
+ * are asked once per pass and shared by every lease on that host: with a
+ * request per lease, one host that is down would cost a timeout per lease and
+ * a pass over fifty leases would take minutes.
+ */
+interface Pass {
+  hosts: RentalHost[];
+  /** Ids of the hosts that answered /health at the start of the pass. */
+  up: Set<string>;
+  torrents(host: RentalHost, client: HouseTorlink): Promise<Map<string, TorlinkTorrent> | null>;
+}
+
 function emptySummary(): HouseTickSummary {
   return {
     ran: true,
@@ -306,7 +319,7 @@ export function createHouseSeeder(deps: HouseDeps) {
     lease: Lease,
     offer: Offer,
     row: HouseLease | null,
-    hosts: RentalHost[],
+    pass: Pass,
     timing: { elapsedMs: number; intoPeriodMs: number; everyMs: number }
   ): Promise<Verdict> {
     const inGrace = timing.elapsedMs < FETCH_GRACE_HOURS * 3_600_000;
@@ -326,10 +339,10 @@ export function createHouseSeeder(deps: HouseDeps) {
         : { kind: 'fail', detail: `no host took this torrent within the ${FETCH_GRACE_HOURS} hour fetch grace` };
     }
 
-    const host = hosts.find((candidate) => candidate.id === row.hostId);
+    const host = pass.hosts.find((candidate) => candidate.id === row.hostId);
     const client = host ? deps.torlink(host) : null;
     if (!host || !client) return undecided('the host is not configured');
-    const torrents = await client.status();
+    const torrents = pass.up.has(host.id) ? await pass.torrents(host, client) : null;
     if (!torrents) return undecided('the host did not answer');
 
     const entry = torrents.get(row.infohash);
@@ -378,7 +391,7 @@ export function createHouseSeeder(deps: HouseDeps) {
     return { kind: 'pass', detail: `seeding ${bytes} bytes to ${entry.peers} peers`, facts: { ...facts, bytes } };
   }
 
-  async function verify(lease: Lease, hosts: RentalHost[], at: Date, summary: HouseTickSummary): Promise<void> {
+  async function verify(lease: Lease, pass: Pass, at: Date, summary: HouseTickSummary): Promise<void> {
     const offer = await hub.getOffer(lease.offerId);
     if (!offer) return;
     const everyMs = offer.proofEveryHours * 3_600_000;
@@ -390,7 +403,7 @@ export function createHouseSeeder(deps: HouseDeps) {
     // This period already has its verdict; the host is not asked again.
     if (row && row.lastPeriod !== null && row.lastPeriod >= period) return;
 
-    const verdict = await probe(lease, offer, row, hosts, { elapsedMs, intoPeriodMs: elapsedMs - period * everyMs, everyMs });
+    const verdict = await probe(lease, offer, row, pass, { elapsedMs, intoPeriodMs: elapsedMs - period * everyMs, everyMs });
     if (verdict.kind === 'wait') {
       summary.proofs.waiting += 1;
       return;
@@ -423,9 +436,10 @@ export function createHouseSeeder(deps: HouseDeps) {
    * another lease or a renter's row on that host still needs the infohash,
    * which is removeTorrent's rule in the rental service seen from this side.
    */
-  async function release(row: HouseLease, reason: string, hosts: RentalHost[], at: Date, summary: HouseTickSummary): Promise<void> {
-    const host = hosts.find((candidate) => candidate.id === row.hostId);
-    const client = host ? deps.torlink(host) : null;
+  async function release(row: HouseLease, reason: string, pass: Pass, at: Date, summary: HouseTickSummary): Promise<void> {
+    const host = pass.hosts.find((candidate) => candidate.id === row.hostId);
+    // A host that did not answer /health is not asked to delete anything this pass.
+    const client = host && pass.up.has(host.id) ? deps.torlink(host) : null;
     const others = await otherHolders(row);
     if (others.leases || others.renters) {
       // Only renters left: hand the torrent back to the daemon's own default.
@@ -472,6 +486,15 @@ export function createHouseSeeder(deps: HouseDeps) {
     const answering = await Promise.all(hosts.map((host) => (deps.torlink(host) ? deps.isUp(host) : false)));
     const live = hosts.filter((_, index) => answering[index]);
     summary.liveHosts = live.length;
+    const asked = new Map<string, Promise<Map<string, TorlinkTorrent> | null>>();
+    const pass: Pass = {
+      hosts,
+      up: new Set(live.map((host) => host.id)),
+      torrents: (host, client) => {
+        if (!asked.has(host.id)) asked.set(host.id, client.status());
+        return asked.get(host.id) as Promise<Map<string, TorlinkTorrent> | null>;
+      },
+    };
 
     // 2. Take what the policy allows. One lease per offer, ever: the hub keeps
     //    a seeder's ended lease against the offer, so an offer the house once
@@ -510,14 +533,14 @@ export function createHouseSeeder(deps: HouseDeps) {
 
     // 4. Verify and report.
     for (const lease of current) {
-      await guard(`lease ${lease.id}`, () => verify(lease, hosts, at, summary));
+      await guard(`lease ${lease.id}`, () => verify(lease, pass, at, summary));
     }
 
     // 5. Clean up, reading the leases again: step 4 may just have ended one.
     const leases = new Map((await hub.listLeasesFor(key)).map((lease) => [lease.id, lease]));
     for (const row of await repo.listHeld()) {
       const reason = over(leases.get(row.leaseId), at);
-      if (reason) await guard(`lease ${row.leaseId}`, () => release(row, reason, hosts, at, summary));
+      if (reason) await guard(`lease ${row.leaseId}`, () => release(row, reason, pass, at, summary));
     }
 
     return summary;

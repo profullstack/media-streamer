@@ -1,0 +1,153 @@
+/**
+ * The form on /swarm, in a browser's shoes: what a member sees for their own
+ * requests, that nothing is signed before the price is shown and the box is
+ * ticked, what a locked vault looks like, and that the only place it ever
+ * navigates to is a CoinPay payment page.
+ */
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { HireSeeder } from './hire-seeder';
+
+const overview = {
+  consent: 'I am the one putting this on the swarm. I accept takedown.',
+  claimHours: 24,
+  maxDays: 365,
+  bases: [
+    { basis: 'own', words: 'Their own work', postable: true, houseTakes: false },
+    { basis: 'open-license', words: 'Open licence', postable: true, houseTakes: true },
+    { basis: 'personal', words: 'Personal backup', postable: false, houseTakes: false },
+  ],
+  requests: [
+    { offerId: 'sha256:one', description: 'An unpaid one', sizeBytes: 2 * 1024 ** 3, days: 30, state: 'unpaid', seeders: 0, fetching: 0, claimWindowEndsAt: null, expiresAt: '2027-01-29T00:00:00.000Z', chargeUsd: 1.01 },
+    { offerId: 'sha256:two', description: 'A seeded one', sizeBytes: 50 * 1024 ** 3, days: 90, state: 'seeded', seeders: 1, fetching: 0, claimWindowEndsAt: null, expiresAt: '2027-03-29T00:00:00.000Z', chargeUsd: 1.3 },
+    { offerId: 'sha256:three', description: 'A listed one', sizeBytes: 5 * 1024 ** 2, days: 7, state: 'listed', seeders: 0, fetching: 1, claimWindowEndsAt: null, expiresAt: '2027-01-05T00:00:00.000Z', chargeUsd: 1.01 },
+  ],
+};
+
+const quote = {
+  infohash: 'a'.repeat(40),
+  name: null,
+  sizeBytes: 2 * 1024 ** 3,
+  sizeFrom: 'declared',
+  days: 30,
+  priceUsdPerGibMonth: '0.500000',
+  priceRaised: true,
+  budgetUsd: '1.000000',
+  feeUsd: '0.010000',
+  totalUsd: '1.010000',
+  chargeUsd: 1.01,
+  claimHours: 24,
+  house: { takes: true, reason: null },
+};
+
+let calls: { url: string; method: string; body: Record<string, unknown> }[];
+let answer: (url: string, body: Record<string, unknown>) => Response;
+const assign = vi.fn();
+
+beforeEach(() => {
+  calls = [];
+  assign.mockReset();
+  answer = () => Response.json({ quote });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const url = String(input);
+      const method = init.method ?? 'GET';
+      const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      calls.push({ url, method, body });
+      if (method === 'GET') return Response.json(overview);
+      return answer(url, body);
+    })
+  );
+  Object.defineProperty(window, 'location', { configurable: true, value: { assign } });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+/** Fill the magnet form the way a person would. */
+async function fill(): Promise<void> {
+  render(<HireSeeder />);
+  await screen.findByText('An unpaid one');
+  fireEvent.click(screen.getByLabelText('A magnet link'));
+  fireEvent.change(screen.getByLabelText('Magnet link'), { target: { value: `magnet:?xt=urn:btih:${'a'.repeat(40)}` } });
+  fireEvent.change(screen.getByLabelText(/^Size \(/), { target: { value: '2' } });
+  fireEvent.change(screen.getByLabelText(/What it is/), { target: { value: 'A public dataset' } });
+  fireEvent.change(screen.getByLabelText(/Licence/), { target: { value: 'CC-BY-4.0' } });
+}
+
+describe('the hire a seeder form', () => {
+  it("lists the member's requests with where each one stands", async () => {
+    render(<HireSeeder />);
+    expect(await screen.findByText('An unpaid one')).toBeInTheDocument();
+    expect(screen.getByText(/Not paid yet\. Nothing is seeded until it is\./)).toBeInTheDocument();
+    expect(screen.getByText(/Being seeded by 1 until/)).toBeInTheDocument();
+    expect(screen.getByText(/A seeder has taken it and is fetching it\./)).toBeInTheDocument();
+    // Only the unpaid one can be paid for.
+    expect(screen.getAllByRole('button', { name: /^Pay \$/ })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Pay $1.01' })).toBeInTheDocument();
+    // A personal backup cannot be posted from here, and says why.
+    expect(screen.getByRole('option', { name: 'Personal backup (private swarms only)' })).toBeDisabled();
+  });
+
+  it('shows the price first, and signs nothing until the box is ticked', async () => {
+    await fill();
+    fireEvent.click(screen.getByRole('button', { name: 'Show the price' }));
+    expect(await screen.findByText('$1.01')).toBeInTheDocument();
+    const asked = calls.find((call) => call.method === 'POST');
+    expect(asked?.body).toMatchObject({ quoteOnly: true, sizeBytes: 2 * 1024 ** 3, basis: 'open-license', license: 'CC-BY-4.0', days: 30, visibility: 'public' });
+    expect(asked?.body.consent).toBeUndefined();
+
+    const sign = screen.getByRole('button', { name: 'Sign and go to payment' });
+    expect(sign).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(sign).toBeEnabled();
+
+    // Changing anything withdraws the quote and the agreement with it.
+    fireEvent.change(screen.getByLabelText(/Days to keep it/), { target: { value: '60' } });
+    expect(screen.queryByRole('button', { name: 'Sign and go to payment' })).not.toBeInTheDocument();
+  });
+
+  it('goes to the CoinPay payment page once signed, and nowhere else', async () => {
+    await fill();
+    fireEvent.click(screen.getByRole('button', { name: 'Show the price' }));
+    await screen.findByText('$1.01');
+    fireEvent.click(screen.getByRole('checkbox'));
+
+    answer = (_url, body) => (body.quoteOnly ? Response.json({ quote }) : Response.json({ offerId: 'sha256:new', paymentUrl: 'https://coinpayportal.com/pay/pay-1', paymentError: null }, { status: 201 }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sign and go to payment' }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://coinpayportal.com/pay/pay-1'));
+    expect(calls.at(-2)?.body).toMatchObject({ consent: true });
+
+    // A payment URL that is not CoinPay's is never followed.
+    assign.mockReset();
+    answer = () => Response.json({ paymentUrl: 'https://evil.test/pay/pay-1' });
+    fireEvent.click(screen.getByRole('button', { name: 'Pay $1.01' }));
+    expect(await screen.findByText('Checkout is not available right now')).toBeInTheDocument();
+    expect(assign).not.toHaveBeenCalled();
+    expect(calls.at(-1)?.url).toBe('/api/openswarm/pay2seed/offers/sha256%3Aone/checkout');
+  });
+
+  it('answers a locked vault with the way to unlock it', async () => {
+    await fill();
+    fireEvent.click(screen.getByRole('button', { name: 'Show the price' }));
+    await screen.findByText('$1.01');
+    fireEvent.click(screen.getByRole('checkbox'));
+    answer = () =>
+      Response.json({ error: 'Your key vault is locked: unlock it in Settings > Key vault to resume.', code: 'vault_locked', locked: true }, { status: 423 });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign and go to payment' }));
+    const link = await screen.findByRole('link', { name: 'Settings > Key vault' });
+    expect(link).toHaveAttribute('href', '/settings?tab=vault');
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('warns before the price that our seedboxes will not take some bases', async () => {
+    render(<HireSeeder />);
+    await screen.findByText('An unpaid one');
+    expect(screen.queryByText(/Our seedboxes only take requests under an open licence/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/On what basis/), { target: { value: 'own' } });
+    expect(screen.getByText(/Our seedboxes only take requests under an open licence/)).toBeInTheDocument();
+  });
+});

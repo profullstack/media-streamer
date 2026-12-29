@@ -370,6 +370,11 @@ export async function handleOfferWebhook(payload: {
         return { handled: false, action: 'payment_does_not_cover_offer', grantId: offer.id };
       }
       const funded = await markOfferPaid(offer.id, payload.paymentId);
+      // Checkout refuses an expired offer, but a payment page opened just before
+      // the term ran out can still be paid. The money is recorded; nobody can seed it.
+      if (funded && Date.parse(offer.expiresAt) <= Date.now()) {
+        console.error('[openswarm] a payment arrived for an offer past its term and needs a refund', offer.id);
+      }
       // Nothing moved: another delivery of the same event got there first.
       return { handled: true, action: funded ? 'paid' : 'already_paid', grantId: offer.id };
     }

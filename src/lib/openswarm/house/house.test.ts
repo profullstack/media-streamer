@@ -576,6 +576,23 @@ describe('running it', () => {
     expect(w.alpha.adds).toHaveLength(1);
   });
 
+  it('asks each host once per pass, however many leases it holds', async () => {
+    const w = world();
+    const first = await request(w);
+    const second = await request(w, { days: 3 });
+    await w.pay(first);
+    await w.pay(second);
+    at(25);
+    await w.seeder.tick();
+    w.alpha.finish(HASH, 'dataset', 2 * GIB);
+
+    at(26);
+    w.alpha.hits = [];
+    expect((await w.seeder.tick()).proofs.passed).toBe(2);
+    expect(w.alpha.hits.filter((path) => path === '/downloads')).toHaveLength(1);
+    expect(w.alpha.hits.filter((path) => path === '/health')).toHaveLength(1);
+  });
+
   it('keeps going past one bad offer', async () => {
     const w = world();
     const good = await request(w);

@@ -23,6 +23,8 @@ export class FakeHost {
   disk = new Map<string, Entry>();
   adds: { magnet: string; seedTime?: unknown }[] = [];
   controls: { id: string; action: string; seedTime?: unknown }[] = [];
+  /** Every add-API path asked for, in order, so a test can count requests. */
+  hits: string[] = [];
 
   constructor(readonly name: string) {}
 
@@ -58,6 +60,7 @@ export class FakeHost {
   }
 
   api(pathname: string, method: string, auth: string, body: Record<string, unknown>): Response {
+    this.hits.push(pathname);
     if (pathname === '/health') return Response.json({ ok: true });
     if (auth !== `Bearer ${ADD_TOKEN}`) return Response.json({ error: 'unauthorized' }, { status: 401 });
 
