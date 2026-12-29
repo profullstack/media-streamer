@@ -469,7 +469,11 @@ export function HireSeeder(): React.ReactElement {
             The term starts when the claim window ends, {quote.claimHours} hours after you post. A period that is not
             proven is not paid for; paying back what a request did not spend is not automatic yet.
           </p>
-          {quote.house.takes ? null : <p className="mt-2 text-status-warning">{quote.house.reason} Other seeders may take it; none are connected yet.</p>}
+          {quote.house.takes ? null : (
+            <p className="mt-2 text-status-warning">
+              {quote.house.reason} No other seeder is connected yet, so this request cannot be posted.
+            </p>
+          )}
 
           <label className="mt-3 flex items-start gap-2 text-text-primary">
             <input type="checkbox" className="mt-1" checked={agree} onChange={(event) => setAgree(event.target.checked)} />
@@ -478,7 +482,7 @@ export function HireSeeder(): React.ReactElement {
           <p className="mt-2 text-xs text-text-muted">
             The tracker addresses in the torrent are published with the request, so a seeder can find the swarm.
           </p>
-          <button type="button" className={`${primary} mt-3`} disabled={!agree || busy !== null} onClick={submit}>
+          <button type="button" className={`${primary} mt-3`} disabled={!agree || busy !== null || !quote.house.takes} onClick={submit}>
             {busy === 'submit' ? 'Signing…' : 'Sign and go to payment'}
           </button>
         </div>

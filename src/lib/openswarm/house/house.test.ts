@@ -114,7 +114,22 @@ function world() {
     },
   };
 
-  /** Post a request the way the form does, and return the offer it made. */
+  // The site's form refuses a request our seedboxes will not take (nobody pays
+  // for something no seeder holds). The hub's raw API takes no such view, and a
+  // stranger's key can still post one there, so these tests post under a policy
+  // that accepts everything and let each test's own env decide what the HOUSE
+  // does with the offer once it is on the market.
+  const postingDeps = {
+    ...deps,
+    env: (name: string): string | undefined =>
+      name === 'OPENSWARM_HOUSE_BASES'
+        ? 'own,licensed,open-license,public-domain,personal'
+        : name === 'OPENSWARM_HOUSE_MAX_GIB'
+          ? '1000000'
+          : read(name),
+  };
+
+  /** Post a request (see postingDeps), and return the offer it made. */
   async function request(overrides: Record<string, unknown> = {}): Promise<string> {
     const posted = await postHire(
       ACCOUNT,
@@ -128,7 +143,7 @@ function world() {
         consent: true,
         ...overrides,
       },
-      deps
+      postingDeps
     );
     return posted.offerId;
   }

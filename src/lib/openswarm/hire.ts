@@ -419,6 +419,18 @@ export async function postHire(
   const request: HireRequest = standing ? { ...asked, basis: standing.basis, license: standing.license } : asked;
   const quote = quoteHire(request, env);
 
+  // Nobody pays for a request no seeder will take. Our own seedboxes are the
+  // only seeder connected to this hub today and there is no refund path yet, so
+  // a request outside what they accept (./house/policy.ts) would be money taken
+  // for nothing. It is refused here, before anything is signed or charged. Lift
+  // this once another seeder is connected or refunds exist.
+  if (!quote.house.takes) {
+    throw new HubError(
+      `${quote.house.reason ?? 'Our seedboxes cannot take this request.'} No other seeder is connected yet, so it was not posted and nothing was charged.`,
+      409
+    );
+  }
+
   let attestationId = standing?.id;
   if (!attestationId) {
     const readme = readmeFor(request);

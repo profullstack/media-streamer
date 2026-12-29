@@ -307,6 +307,17 @@ describe('posting a request', () => {
     expect(db.rows('openswarm_attestations')).toHaveLength(1);
   });
 
+  it('refuses a request no seeder will take, before anything is signed or charged', async () => {
+    unlock(ALICE);
+    // Their own work: outside what our seedboxes accept, and no other seeder exists.
+    await expect(postHire(ALICE, { ...base, basis: 'own', license: undefined, consent: true }, deps())).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringMatching(/No other seeder is connected yet, so it was not posted and nothing was charged/),
+    });
+    expect(db.rows('openswarm_attestations')).toHaveLength(0);
+    expect(db.rows('openswarm_offers')).toHaveLength(0);
+  });
+
   it("refuses a second member's claim on the same torrent before taking any money", async () => {
     unlock(ALICE);
     unlock(BOB);
