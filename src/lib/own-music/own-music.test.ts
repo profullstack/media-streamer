@@ -19,8 +19,18 @@ const torrent = (change: Partial<MusicTorrent>): MusicTorrent => ({
 const list = [
   torrent({}),
   torrent({ album: 'When the Ravens Lied', songs: 5 }),
-  torrent({ kind: 'discography', album: null, songs: 11, albums: 2, sizeBytes: 200 }),
-  torrent({ artist: 'Bus Fare Riot', album: 'Late Night Ticket Fights', genre: 'Punk' }),
+  torrent({
+    kind: 'discography',
+    album: null,
+    songs: 11,
+    albums: 2,
+    sizeBytes: 200,
+  }),
+  torrent({
+    artist: 'Bus Fare Riot',
+    album: 'Late Night Ticket Fights',
+    genre: 'Punk',
+  }),
 ];
 
 describe('own music', () => {
@@ -41,6 +51,11 @@ describe('own music', () => {
   });
 
   it('counts a song once, though a discography holds it again', () => {
-    expect(musicTotals(list)).toEqual({ artists: 2, albums: 3, songs: 17, bytes: 300 });
+    expect(musicTotals(list)).toEqual({
+      artists: 2,
+      albums: 3,
+      songs: 17,
+      bytes: 300,
+    });
   });
 });

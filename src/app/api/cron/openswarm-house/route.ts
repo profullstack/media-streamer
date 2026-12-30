@@ -22,6 +22,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { houseTick } from '@/lib/openswarm/house';
 import { copiesTick } from '@/lib/seedbox/copies';
+import { seederTick } from '@/lib/own-music/seeders';
 import { processEnv } from '@/lib/seedbox/rental/hosts';
 
 export const dynamic = 'force-dynamic';
@@ -49,7 +50,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       return null;
     });
     if (copies && (copies.added || copies.removed || copies.errors.length)) console.log('[seedbox-copies]', JSON.stringify(copies));
-    return NextResponse.json({ ok: true, ...summary, copies, timestamp: new Date().toISOString() });
+    // Strangers we pay to seed our own music (src/lib/own-music/seeders).
+    const seeders = await seederTick().catch((error: unknown) => {
+      console.error('[music-seeders] pass failed:', error instanceof Error ? error.message : error);
+      return null;
+    });
+    if (seeders && (seeders.checked || seeders.paid || seeders.errors.length)) console.log('[music-seeders]', JSON.stringify(seeders));
+    return NextResponse.json({ ok: true, ...summary, copies, seeders, timestamp: new Date().toISOString() });
   } catch (error) {
     console.error('[openswarm-house] tick failed:', error instanceof Error ? error.message : error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
