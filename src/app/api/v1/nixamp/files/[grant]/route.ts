@@ -14,10 +14,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getStreamingService } from '@/lib/streaming';
 import { getServerClient } from '@/lib/supabase/client';
 import { verifyFileGrant } from '@/lib/nixamp/handoff';
+import { openFromSeedbox } from '@/lib/nixamp/seedbox-source';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(_request: NextRequest, { params }: { params: Promise<{ grant: string }> }): Promise<Response> {
+export async function GET(request: NextRequest, { params }: { params: Promise<{ grant: string }> }): Promise<Response> {
   const { grant } = await params;
   const claims = await verifyFileGrant(grant);
   if (!claims) return NextResponse.json({ error: 'this link has expired or is not valid' }, { status: 403 });
@@ -25,12 +26,26 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
   const db = getServerClient();
   const { data: file } = await db
     .from('bt_torrent_files')
-    .select('id, file_index, size, mime_type, torrent_id, bt_torrents!inner(infohash, magnet_uri)')
+    .select('id, path, file_index, size, mime_type, torrent_id, bt_torrents!inner(infohash, magnet_uri)')
     .eq('id', claims.fileId)
     .eq('torrent_id', claims.torrentId)
     .maybeSingle();
   if (!file) return NextResponse.json({ error: 'no such file' }, { status: 404 });
   const torrent = (file as unknown as { bt_torrents: { infohash: string; magnet_uri: string | null } }).bt_torrents;
+
+  // Our seedboxes first: the bytes are on disk there. The swarm is for a torrent none of them holds.
+  const held = await openFromSeedbox({ infohash: torrent.infohash, path: String(file.path), size: Number(file.size) }, request.signal).catch(() => null);
+  if (held) {
+    return new Response(held.body, {
+      status: 200,
+      headers: {
+        'content-type': String(file.mime_type || held.headers.get('content-type') || 'application/octet-stream'),
+        'content-length': String(file.size),
+        'cache-control': 'no-store',
+      },
+    });
+  }
+
   const magnetUri = torrent.magnet_uri || `magnet:?xt=urn:btih:${torrent.infohash}`;
 
   try {

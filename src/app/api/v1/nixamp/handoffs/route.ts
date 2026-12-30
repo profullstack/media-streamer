@@ -1,8 +1,9 @@
 /**
- * POST /api/v1/nixamp/handoffs {host, torrentId, fileIds, name?} — send the
- *   chosen audio files to one of the member's own Nixamp servers, which copies
- *   them and makes a private station draft. A repeat of the same request is
- *   the same handoff.
+ * POST /api/v1/nixamp/handoffs {torrentId, fileIds, host?, name?, publish?, rights?}:
+ *   send the audio files to one of the member's own Nixamp servers (the first
+ *   that answers, unless they name one), which copies them into a station and,
+ *   with `publish`, puts it on air. A repeat of the same request is the same
+ *   handoff. {retry: <id>, host, torrentId, fileIds} sends lost files again.
  * GET  /api/v1/nixamp/handoffs?host=&id= — how it is getting on.
  *
  * Contract: nixamp docs/handoff.md. Rules: src/lib/nixamp/handoff.ts.
@@ -12,7 +13,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { vaultErrorBody } from '@/lib/vault';
 import { getCurrentUser } from '@/lib/auth';
 import { getNixampAccount } from '@/lib/nixamp';
-import { HandoffError, handoffStatus, startHandoff } from '@/lib/nixamp/handoff';
+import { HandoffError, handoffStatus, retryHandoff, startHandoff } from '@/lib/nixamp/handoff';
 
 async function account() {
   const user = await getCurrentUser();
@@ -30,20 +31,28 @@ function failure(error: unknown): NextResponse {
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const who = await account();
   if ('error' in who) return who.error!;
-  let body: { host?: unknown; torrentId?: unknown; fileIds?: unknown; name?: unknown };
+  let body: { host?: unknown; torrentId?: unknown; fileIds?: unknown; name?: unknown; publish?: unknown; rights?: unknown; retry?: unknown };
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: 'the body is not JSON', code: 'bad_json' }, { status: 400 });
   }
-  if (typeof body.host !== 'string' || typeof body.torrentId !== 'string' || !Array.isArray(body.fileIds)) {
-    return NextResponse.json({ error: 'host, torrentId and fileIds are needed', code: 'invalid_request' }, { status: 400 });
+  if ((body.host !== undefined && typeof body.host !== 'string') || typeof body.torrentId !== 'string' || !Array.isArray(body.fileIds)) {
+    return NextResponse.json({ error: 'torrentId and fileIds are needed', code: 'invalid_request' }, { status: 400 });
   }
+  const chosen = body.fileIds.filter((one): one is string => typeof one === 'string');
   try {
+    // { retry: <handoff id>, host, torrentId, fileIds }: new links for files that did not come over.
+    if (typeof body.retry === 'string') {
+      const again = await retryHandoff(who.user.id, who.linked, { host: String(body.host ?? ''), id: body.retry, torrentId: body.torrentId, fileIds: chosen });
+      return NextResponse.json(again.body, { status: again.status });
+    }
     const answer = await startHandoff(who.user.id, who.linked, {
-      host: body.host,
+      ...(typeof body.host === 'string' && body.host ? { host: body.host } : {}),
+      publish: body.publish === true,
+      rights: body.rights === true,
       torrentId: body.torrentId,
-      fileIds: body.fileIds.filter((one): one is string => typeof one === 'string'),
+      fileIds: chosen,
       ...(typeof body.name === 'string' ? { name: body.name } : {}),
     });
     return NextResponse.json(answer.body, { status: answer.status });

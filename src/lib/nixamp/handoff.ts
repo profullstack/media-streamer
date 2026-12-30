@@ -134,11 +134,39 @@ async function ownHost(account: NixampAccount, host: string, fetcher: typeof fet
   return match;
 }
 
+/**
+ * Which of the person's servers takes a broadcast when they did not say: the
+ * first, in nixamp.com's order, that answers at all. A list can still name a
+ * box that is gone (server1 and server2 did, for weeks), and one click must
+ * not end at one of those.
+ */
+async function firstAnswering(account: NixampAccount, fetcher: typeof fetch): Promise<NixampHost> {
+  const hosts = await listHosts(account, fetcher);
+  if (hosts.length === 0) throw new HandoffError('no_server', 'nixamp.com does not know of a server you run yet', 409);
+  const answers = await Promise.all(
+    hosts.map((host) =>
+      fetcher(`${originOf(host.url)}/api/v1/integrations/bittorrented/handoffs`, { method: 'GET', signal: AbortSignal.timeout(8000) }).then(
+        // No token is sent: 401 is the right answer from a live server.
+        (response) => response.status < 500 && response.status !== 404,
+        () => false
+      )
+    )
+  );
+  const found = hosts.find((_, index) => answers[index]);
+  if (!found) throw new HandoffError('server_down', `None of your Nixamp servers is answering (${hosts.map((host) => host.name).join(', ')}).`, 502);
+  return found;
+}
+
 export interface HandoffRequest {
-  host: string;
+  /** Left out: the first of their servers that answers. */
+  host?: string;
   torrentId: string;
   fileIds: string[];
   name?: string;
+  /** Put it on air without another step. */
+  publish?: boolean;
+  /** The person said they may broadcast it. Asked only for a torrent they did not add here. */
+  rights?: boolean;
 }
 
 const AUDIO = /\.(mp3|flac|ogg|oga|opus|m4a|aac|wav)$/i;
@@ -155,11 +183,15 @@ export async function startHandoff(
   const fileIds = [...new Set((request.fileIds ?? []).filter((one) => typeof one === 'string' && one.length > 0))];
   if (fileIds.length === 0) throw new HandoffError('files_required', 'choose at least one audio file');
   if (fileIds.length > MAX_HANDOFF_FILES) throw new HandoffError('too_many_files', `at most ${MAX_HANDOFF_FILES} files at a time`);
-  const host = await ownHost(account, request.host, fetcher);
+  const host = request.host ? await ownHost(account, request.host, fetcher) : await firstAnswering(account, fetcher);
 
   const db = getServerClient();
-  const { data: torrent } = await db.from('bt_torrents').select('id, name, infohash').eq('id', request.torrentId).maybeSingle();
+  const { data: torrent } = await db.from('bt_torrents').select('id, name, infohash, created_by').eq('id', request.torrentId).maybeSingle();
   if (!torrent) throw new HandoffError('not_found', 'no such torrent', 404);
+  // On air means public. Their own upload needs no question; anything else needs their word.
+  if (request.publish && torrent.created_by !== userId && !request.rights) {
+    throw new HandoffError('rights_needed', 'say that you may broadcast this music first', 409);
+  }
   const { data: rows, error } = await db
     .from('bt_torrent_files')
     .select('id, name, size, mime_type, media_category, file_index')
@@ -210,6 +242,7 @@ export async function startHandoff(
       name: (request.name?.trim() || String(torrent.name)).slice(0, 120),
       source: { torrentId: torrent.id, infohash: torrent.infohash },
       files: handed,
+      ...(request.publish ? { publish: true } : {}),
     }),
   });
   const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
@@ -223,6 +256,42 @@ export async function handoffStatus(account: NixampAccount, host: string, id: st
   const { accessToken } = await usableAccessToken(account, fetcher);
   const response = await fetcher(`${originOf(own.url)}/api/v1/integrations/bittorrented/handoffs/${id}`, {
     headers: { authorization: `Bearer ${accessToken}` },
+  });
+  return { status: response.status, body: (await response.json().catch(() => ({}))) as Record<string, unknown> };
+}
+
+/**
+ * New links for files that failed or whose links ran out, so a broadcast heals
+ * itself instead of asking a person to press retry.
+ */
+export async function retryHandoff(
+  userId: string,
+  account: NixampAccount,
+  request: { host: string; id: string; torrentId: string; fileIds: string[] },
+  fetcher: typeof fetch = fetch,
+  now = Date.now(),
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (!/^[0-9a-f]{16}$/.test(request.id)) throw new HandoffError('not_found', 'no such handoff', 404);
+  const fileIds = [...new Set(request.fileIds)].slice(0, MAX_HANDOFF_FILES);
+  if (fileIds.length === 0) throw new HandoffError('files_required', 'nothing to retry');
+  const own = await ownHost(account, request.host, fetcher);
+  // Only files of the torrent this was made from: a grant is minted for nothing else.
+  const { data: rows } = await getServerClient().from('bt_torrent_files').select('id').eq('torrent_id', request.torrentId).in('id', fileIds);
+  const audience = originOf(own.url);
+  const expiresAt = Math.floor(now / 1000) + GRANT_TTL_SECONDS;
+  const origin = getAppOrigin('https://bittorrented.com');
+  const files = await Promise.all(
+    (rows ?? []).map(async (row) => ({
+      fileId: String(row.id),
+      url: `${origin}/api/v1/nixamp/files/${await createFileGrant({ userId, torrentId: request.torrentId, fileId: String(row.id), audience, expiresAt })}`,
+      expiresAt: expiresAt * 1000,
+    }))
+  );
+  const { accessToken } = await usableAccessToken(account, fetcher);
+  const response = await fetcher(`${audience}/api/v1/integrations/bittorrented/handoffs/${request.id}/retry`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ files }),
   });
   return { status: response.status, body: (await response.json().catch(() => ({}))) as Record<string, unknown> };
 }
