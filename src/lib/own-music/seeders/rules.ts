@@ -91,10 +91,8 @@ export function callerIp(headers: Headers): string | null {
   return isIPv4(ip) ? ip : null;
 }
 
-export const NETWORKS = {
-  USDC_POL: 'USDC on Polygon',
-  USDC_SOL: 'USDC on Solana',
-} as const;
+/** What CoinPay's payout wallet can send today: it signs for EVM chains only. */
+export const NETWORKS = { USDC_POL: 'USDC on Polygon' } as const;
 export type Network = keyof typeof NETWORKS;
 
 export interface JoinInput {
@@ -113,10 +111,9 @@ export function readJoin(body: unknown): JoinInput | string {
   const email = text(input.email);
   if (email.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return 'Give an email address, for the payment notice';
   const network = text(input.network);
-  if (network !== 'USDC_POL' && network !== 'USDC_SOL') return 'Choose where to be paid';
+  if (network !== 'USDC_POL') return 'Choose where to be paid';
   const payoutAddress = text(input.payoutAddress);
-  const valid = network === 'USDC_POL' ? /^0x[0-9a-fA-F]{40}$/ : /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-  if (!valid.test(payoutAddress)) return `That is not an address for ${NETWORKS[network]}`;
+  if (!/^0x[0-9a-fA-F]{40}$/.test(payoutAddress)) return `That is not an address for ${NETWORKS[network]}`;
   const port = Number(input.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) return 'The port is a number from 1 to 65535';
   let infohashes: string[] | null = null;

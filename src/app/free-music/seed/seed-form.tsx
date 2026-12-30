@@ -321,15 +321,12 @@ export function SeedForm({
         <legend className="text-lg font-semibold text-text-primary">
           3. {pays ? 'Where to pay you' : 'Where to pay you once it opens'}
         </legend>
-        <select name="network" aria-label="Pay me in" className={field} defaultValue="USDC_POL">
-          <option value="USDC_POL">USDC on Polygon</option>
-          <option value="USDC_SOL">USDC on Solana</option>
-        </select>
+        <input type="hidden" name="network" value="USDC_POL" />
         <input
           name="payoutAddress"
           required
-          aria-label="Wallet address"
-          placeholder="Your wallet address"
+          aria-label="Polygon wallet address"
+          placeholder="Your Polygon address (0x...), for USDC"
           autoComplete="off"
           className={field}
         />
