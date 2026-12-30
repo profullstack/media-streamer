@@ -138,7 +138,8 @@ export function createRentalService(deps: RentalDeps) {
   }
 
   /**
-   * Where a torrent goes. One physical copy per torrent, and no redundancy:
+   * Where a renter's torrent goes. Their row names one host, the one they are
+   * metered on; src/lib/seedbox/copies has the other boxes seed it once it finished:
    *  - the renter already has it somewhere: that host, so their list never holds
    *    the same torrent twice;
    *  - another renter has it: that host, so both list entries are the one copy

@@ -45,6 +45,7 @@ import { requireAdminUser } from '@/lib/admin';
 import { indexSeededTorrent } from '@/lib/torrent-index/seeded-here';
 import { loadAllSeedboxes, type LoadedSeedbox } from './account-config';
 import type { SeedboxHttpConfig } from './config';
+import { supabaseCopyRepo } from './copies/repository';
 import { supabaseLocationRepo, type LocationRepo } from './locations';
 import { connectHost, processEnv, type RentalHost } from './rental/hosts';
 import { supabaseRentalRepo } from './rental/repository';
@@ -102,6 +103,8 @@ export interface OwnSeedDeps {
    * pool host: a member's own box is not ours, and what is on it is not ours to list.
    */
   indexSeeded?(input: { torrentBase64: string; accountId: string | null }): Promise<unknown>;
+  /** Remember a torrent uploaded to our pool, so boxes that miss it now get it later (./copies). Pool only, like the index. */
+  keep?(input: { infohash: string; accountId: string | null; name: string | null; torrentBase64: string }): Promise<void>;
 }
 
 /** One box and what it says about the torrent. */
@@ -334,6 +337,12 @@ export function createOwnSeedService(deps: OwnSeedDeps) {
       });
     }
 
+    if ([chosen, ...others].some((box) => box.kind === 'pool') && deps.keep) {
+      await deps.keep({ infohash, accountId, name: torrent.name || null, torrentBase64: torrent.base64 }).catch((error: unknown) => {
+        console.error('[seedbox] could not record a torrent to keep on the pool', error instanceof Error ? error.message : error);
+      });
+    }
+
     const listing = await client.uploadStatus(infohash);
     if (!listing.ok) throw new OwnSeedError(refusal(listing), 502);
     return toView(listing.value, chosen, torrent.trackers, await seedersOf(infohash, chosen, all));
@@ -402,6 +411,7 @@ export function ownSeed(): OwnSeedService {
       torlink: (target) => new TorlinkClient({ http: target.http, files: { baseUrl: target.http.baseUrl, auth: { kind: 'none' } } }, fetchImpl),
       locations: supabaseLocationRepo,
       indexSeeded: indexSeededTorrent,
+      keep: supabaseCopyRepo.keep,
     });
   }
   return service;

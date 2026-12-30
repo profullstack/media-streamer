@@ -7,6 +7,7 @@
  * and says so once, so shipping this changes nothing until the key is added.
  */
 import { createHealthProbe } from '@/lib/seedbox/rental/health';
+import { copyBytesByHost } from '@/lib/seedbox/copies/repository';
 import { connectHost, processEnv } from '@/lib/seedbox/rental/hosts';
 import { supabaseRentalRepo } from '@/lib/seedbox/rental/repository';
 import { TorlinkClient } from '@/lib/seedbox/rental/torlink';
@@ -53,6 +54,7 @@ function getHouseSeeder(): HouseSeeder {
       pool: supabaseRentalRepo,
       repo: supabaseHouseRepo,
       uploads: supabaseUploadRepo,
+      copyBytes: copyBytesByHost,
       torlink: (host) => {
         const conn = connectHost(host, processEnv);
         return conn ? new TorlinkClient(conn, fetchImpl) : null;
