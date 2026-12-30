@@ -56,7 +56,7 @@ describe('ProfileSelectorPage: leaving after a profile is chosen', () => {
       refresh: vi.fn(),
       clearAuth: vi.fn(),
       profiles: [],
-      activeProfileId: null,
+      activeProfileId: 'p1',
       activeProfile: null,
       isLoadingProfiles: false,
       hasFamilyPlan: true,
@@ -101,7 +101,14 @@ describe('ProfileSelectorPage: leaving after a profile is chosen', () => {
   });
 
   it('stays put while a profile still has to be chosen', async () => {
-    mockUseAuth.mockReturnValue({ ...mockUseAuth(), needsProfileSelection: true });
+    mockUseAuth.mockReturnValue({ ...mockUseAuth(), activeProfileId: null, needsProfileSelection: true });
+    render(<ProfileSelectorPage />);
+    await waitFor(() => expect(screen.getByTestId('profile-selector')).toBeInTheDocument());
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('does not leave while the profiles are still loading, or the proxy sends it straight back', async () => {
+    mockUseAuth.mockReturnValue({ ...mockUseAuth(), activeProfileId: null, needsProfileSelection: false, isLoadingProfiles: true });
     render(<ProfileSelectorPage />);
     await waitFor(() => expect(screen.getByTestId('profile-selector')).toBeInTheDocument());
     expect(assign).not.toHaveBeenCalled();
@@ -124,7 +131,7 @@ describe('ProfileSelectorPage: leaving after a profile is chosen', () => {
 
   it('after a pick, loads the destination once, also when switching profiles', async () => {
     const selectProfile = vi.fn().mockResolvedValue(undefined);
-    mockUseAuth.mockReturnValue({ ...mockUseAuth(), needsProfileSelection: true, selectProfile });
+    mockUseAuth.mockReturnValue({ ...mockUseAuth(), activeProfileId: null, needsProfileSelection: true, selectProfile });
     for (const [params, target] of [
       [{ redirect: '/seedboxes' }, '/seedboxes'],
       [{ switch: '1' }, '/'],

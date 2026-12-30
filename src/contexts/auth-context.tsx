@@ -178,8 +178,13 @@ export function AuthProvider({ children }: AuthProviderProps): React.ReactElemen
             ? localStorage.getItem('default-profile-id') 
             : null;
           if (deviceDefault && userProfiles.some((p: Profile) => p.id === deviceDefault)) {
-            setActiveProfileId(deviceDefault);
-            fetch(`/api/profiles/${deviceDefault}/select`, { method: 'POST' }).catch(() => {});
+            // Active only once the server has set the cookie. Marking it active
+            // first made /select-profile leave at once, which cancelled this
+            // request; the proxy saw no cookie and sent the page back, forever.
+            const saved = await fetch(`/api/profiles/${deviceDefault}/select`, { method: 'POST' })
+              .then((r) => r.ok)
+              .catch(() => false);
+            if (saved) setActiveProfileId(deviceDefault);
           }
         }
       }
