@@ -9,6 +9,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { MainLayout } from '@/components/layout';
 import { totalWithFee } from '@/lib/openswarm/lanes';
+import { siteOrigin } from '@/lib/public-sitemap';
 import { hireMinBudget, hirePrice, houseMaxBytes } from '@/lib/openswarm/house/policy';
 
 export const dynamic = 'force-dynamic';
@@ -17,12 +18,15 @@ const TITLE = 'Keep a torrent seeded for $1 a month';
 const DESCRIPTION =
   'Our seedboxes hold your openly licensed or public domain torrent, up to 100 GB, and check it every six hours. No server to run.';
 
+// Absolute: with no metadataBase a relative image resolves to http://localhost:3000.
+const CARD = `${siteOrigin()}/hire-a-seeder/card.png`;
+
 export const metadata: Metadata = {
   title: TITLE,
   description: DESCRIPTION,
   alternates: { canonical: '/hire-a-seeder' },
-  openGraph: { title: TITLE, description: DESCRIPTION, url: '/hire-a-seeder', images: [{ url: '/hire-a-seeder/card.png', width: 1200, height: 630 }] },
-  twitter: { card: 'summary_large_image', title: TITLE, description: DESCRIPTION, images: ['/hire-a-seeder/card.png'] },
+  openGraph: { title: TITLE, description: DESCRIPTION, url: `${siteOrigin()}/hire-a-seeder`, images: [{ url: CARD, width: 1200, height: 630 }] },
+  twitter: { card: 'summary_large_image', title: TITLE, description: DESCRIPTION, images: [CARD] },
 };
 
 const STEPS = [
