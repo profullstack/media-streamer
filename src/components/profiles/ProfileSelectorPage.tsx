@@ -72,7 +72,13 @@ export function ProfileSelectorPage(): React.ReactElement {
   // Handle profile selection — updates both server cookie and client state
   const handleProfileSelect = useCallback(async (profileId: string) => {
     await selectProfile(profileId);
-  }, [selectProfile]);
+    // The one way out after a pick, ?switch=1 included. The effect above covers
+    // arriving here with nothing to choose; `leaving` keeps the two to one load.
+    if (!leaving.current) {
+      leaving.current = true;
+      window.location.assign(destination);
+    }
+  }, [selectProfile, destination]);
 
   if (isLoading) {
     return (
