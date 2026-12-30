@@ -21,7 +21,7 @@ export function ProfileSelectorPage(): React.ReactElement {
   // Where the member was going when the proxy sent them here (?redirect=/seedboxes), kept on this site.
   const destination = sameOriginPath(searchParams.get('redirect'), '/');
   const leaving = useRef(false);
-  const { hasFamilyPlan, needsProfileSelection, isLoading: isAuthLoading, isLoggedIn, selectProfile } = useAuth();
+  const { hasFamilyPlan, activeProfileId, isLoading: isAuthLoading, isLoggedIn, selectProfile } = useAuth();
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -30,7 +30,9 @@ export function ProfileSelectorPage(): React.ReactElement {
   useEffect(() => {
     if (!isAuthLoading && !isLoggedIn) {
       router.push('/login');
-    } else if (!isLoading && !needsProfileSelection && !forceSwitch && !isAuthLoading && !leaving.current) {
+    } else if (!isLoading && activeProfileId && !forceSwitch && !isAuthLoading && !leaving.current) {
+      // Only with a profile the server knows. `needsProfileSelection` is also false
+      // while the profiles are still loading, and leaving then loops with the proxy.
       // A full page load, never router.push. The member got here because the
       // proxy answered their navigation to this very destination with a
       // redirect to /select-profile, and the client router remembers that
@@ -42,7 +44,7 @@ export function ProfileSelectorPage(): React.ReactElement {
       leaving.current = true;
       window.location.assign(destination);
     }
-  }, [isLoading, isAuthLoading, isLoggedIn, needsProfileSelection, forceSwitch, router, destination]);
+  }, [isLoading, isAuthLoading, isLoggedIn, activeProfileId, forceSwitch, router, destination]);
 
   // Load profiles
   const loadProfiles = useCallback(async () => {
@@ -128,7 +130,7 @@ export function ProfileSelectorPage(): React.ReactElement {
   }
 
   // Don't render if redirecting
-  if (((!needsProfileSelection && !forceSwitch) && !isLoading) || (!isLoggedIn && !isAuthLoading)) {
+  if ((activeProfileId && !forceSwitch && !isLoading) || (!isLoggedIn && !isAuthLoading)) {
     return <div>Redirecting...</div>;
   }
 

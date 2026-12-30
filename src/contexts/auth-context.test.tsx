@@ -68,6 +68,24 @@ describe('AuthContext', () => {
     vi.restoreAllMocks();
   });
 
+  describe('Device default profile', () => {
+    it('is active only once the server has saved it, so the page cannot leave before the cookie exists', async () => {
+      localStorage.setItem('default-profile-id', 'p1');
+      let save: (r: unknown) => void = () => {};
+      mockFetch.mockImplementation((url: string) => {
+        if (url === '/api/profiles') return Promise.resolve({ ok: true, json: async () => ({ profiles: [{ id: 'p1' }], activeProfileId: null }) });
+        if (url.includes('/select')) return new Promise((resolve) => { save = resolve; });
+        return Promise.resolve({ ok: true, json: async () => ({ user: { id: 'u1', email: 'a@example.com' } }) });
+      });
+      const { result } = renderHook(() => useContext(AuthContext), { wrapper: AuthProvider });
+      await waitFor(() => expect(mockFetch).toHaveBeenCalledWith('/api/profiles/p1/select', { method: 'POST' }));
+      expect(result.current?.activeProfileId).toBeNull();
+      await act(async () => { save({ ok: true }); });
+      await waitFor(() => expect(result.current?.activeProfileId).toBe('p1'));
+      localStorage.removeItem('default-profile-id');
+    });
+  });
+
   describe('Initial state', () => {
     it('should start with isLoading true', () => {
       mockFetch.mockImplementation(() => new Promise(() => {})); // Never resolves
