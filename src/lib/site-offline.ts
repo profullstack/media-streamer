@@ -47,6 +47,14 @@ const STILL_SERVED = [
   '/api/v1/logicsrc/grant',
   '/.well-known/openswarm-hub.json',
   '/api/cron/openswarm-house',
+  // The MCP server and its OAuth sign-in (src/lib/mcp-oauth): the caller is ChatGPT or a
+  // command line holding its own token, which is not a member's session. Each route refuses
+  // what it does not know, and the consent pages send a signed-out person to /login.
+  '/mcp',
+  '/oauth',
+  '/.well-known/oauth-protected-resource',
+  '/.well-known/oauth-authorization-server',
+  '/.well-known/openid-configuration',
 ];
 
 export function stillServed(pathname: string): boolean {

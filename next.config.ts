@@ -40,6 +40,11 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        // The pages where somebody allows an app to publish: never inside another site's frame.
+        source: '/oauth/:path*',
+        headers: [{ key: 'Content-Security-Policy', value: "frame-ancestors 'none'" }],
+      },
+      {
         source: '/(.*)',
         headers: [
           {
