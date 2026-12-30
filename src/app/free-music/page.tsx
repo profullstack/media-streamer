@@ -15,7 +15,7 @@ import { paying } from '@/lib/own-music/seeders/rules';
 
 export const dynamic = 'force-dynamic';
 
-const TITLE = 'Free music torrents | BitTorrented';
+const TITLE = 'Free music torrents';
 const DESCRIPTION =
   'Albums and discographies from our own AI-made bands, free to download and share over BitTorrent. We own the copyright.';
 
@@ -108,7 +108,7 @@ export default async function FreeMusicPage({
             href="/free-music/seed"
             className="inline-block rounded-lg border border-accent-primary px-4 py-2 font-medium text-accent-primary hover:bg-accent-primary/10"
           >
-            {pays ? 'Get paid to seed these' : 'Help seed these'}
+            {pays ? 'Earn cash for seeding this music' : 'Help seed these'}
           </Link>
         </p>
 

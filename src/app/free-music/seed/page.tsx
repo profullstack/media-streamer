@@ -15,20 +15,20 @@ import { SeedForm, type SeedChoice } from './seed-form';
 
 export const dynamic = 'force-dynamic';
 
-const TITLE = 'Seed our music | BitTorrented';
 const DESCRIPTION =
   'Seed albums by our own AI-made bands from the torrent client you already use. We own the copyright. No account needed.';
 
-export const metadata: Metadata = {
-  title: TITLE,
-  description: DESCRIPTION,
-  alternates: { canonical: '/free-music/seed' },
-  openGraph: {
-    title: TITLE,
+/** The title follows the money switch: it never says "cash" while nothing is paid. */
+export async function generateMetadata(): Promise<Metadata> {
+  const pays = await seedSettings().then(paying, () => false);
+  const title = pays ? 'Earn cash for seeding AI music' : 'Seed our AI music';
+  return {
+    title,
     description: DESCRIPTION,
-    url: '/free-music/seed',
-  },
-};
+    alternates: { canonical: '/free-music/seed' },
+    openGraph: { title, description: DESCRIPTION, url: '/free-music/seed' },
+  };
+}
 
 export default async function SeedMusicPage(): Promise<React.ReactElement> {
   const loaded = await Promise.all([listMusic(), seedSettings(), seedingNow()]).catch(() => null);
@@ -61,7 +61,7 @@ export default async function SeedMusicPage(): Promise<React.ReactElement> {
     <MainLayout>
       <div className="mx-auto max-w-3xl space-y-6">
         <header>
-          <h1 className="text-3xl font-bold text-text-primary">{pays ? 'Get paid to seed our music' : 'Seed our music'}</h1>
+          <h1 className="text-3xl font-bold text-text-primary">{pays ? 'Earn cash for seeding our AI music' : 'Seed our AI music'}</h1>
           <p className="mt-2 text-text-secondary">
             {totals.artists} bands we made with AI, {totals.songs} songs, and we own the copyright. Load them in the torrent client you
             already use
