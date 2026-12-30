@@ -112,14 +112,17 @@ export async function indexSeededTorrent(
   return { torrentId, infohash: summary.infoHash, created: !ingested.isDuplicate };
 }
 
-/** What our seedboxes hold by upload, newest first. */
-export async function listSeededHere(limit = 100): Promise<SeededTorrent[]> {
+/** What our seedboxes hold by upload, newest first. `offset` skips that many, for the page after. */
+export async function listSeededHere(limit = 100, offset = 0): Promise<SeededTorrent[]> {
+  const size = Math.max(1, Math.min(200, Math.floor(limit) || 100));
+  const from = Math.max(0, Math.floor(offset) || 0);
   const { data, error } = await db()
     .from('bt_torrents')
     .select('id, infohash, name, total_size, file_count, magnet_uri, seeded_here_at')
     .not('seeded_here_at', 'is', null)
     .order('seeded_here_at', { ascending: false })
-    .limit(Math.max(1, Math.min(200, limit)));
+    .order('id')
+    .range(from, from + size - 1);
   if (error) throw new Error(error.message);
   return ((data ?? []) as Record<string, unknown>[]).map((row) => ({
     id: String(row.id),

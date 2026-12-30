@@ -67,6 +67,16 @@ describe('bittorrented.com offline, invite only', () => {
     expect((await get('/blogger')).status).toBe(307);
   });
 
+  it('serves our own music to everyone, and nothing next to it', async () => {
+    for (const path of ['/free-music', `/free-music/torrent/${'a'.repeat(40)}.torrent`, '/api/public/free-music']) {
+      expect(openWhileInviteOnly(path), path).toBe(true);
+      expect([307, 401, 402, 410], path).not.toContain((await get(path)).status);
+    }
+    for (const path of ['/free-musicx', '/music', '/seeded', '/torrents']) {
+      expect([307, 401, 410], path).toContain((await get(path)).status);
+    }
+  });
+
   it('serves robots.txt, the sitemap and the legal pages to everyone', async () => {
     for (const path of ['/robots.txt', '/sitemap.xml', '/sitemaps/static.xml', '/terms', '/privacy']) {
       expect(openWhileInviteOnly(path), path).toBe(true);

@@ -404,6 +404,7 @@ const PROFILE_EXEMPT_PATHS = [
   '/pricing',
   // Where the home page sends a member in legal mode: account-level, like /pricing.
   '/features',
+  '/free-music',
   '/api/auth',
   '/api/profiles',
   // The nixamp OAuth round trip. Bouncing somebody to /select-profile in the
@@ -460,6 +461,8 @@ const PUBLIC_PATHS = [
   // The plan's sales pages: what it opens, and the coins the pricing page lists.
   '/features',
   '/api/supported-coins',
+  // Our own music as torrents, for anybody (src/lib/own-music).
+  '/free-music',
   // The torlink installer a machine downloads with curl; it holds no secret.
   '/torlink',
   '/terms',
