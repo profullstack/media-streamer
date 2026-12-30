@@ -15,6 +15,7 @@ import { PlusIcon, SortIcon, ChevronUpIcon, ChevronDownIcon } from '@/components
 import { MediaThumbnail } from '@/components/ui/media-placeholder';
 import { AdBanner } from '@/components/ads';
 import { cn, formatBytes } from '@/lib/utils';
+import { SeedBanner, SeedButton, useOwnMusic } from './seed-promo';
 
 interface Torrent {
   id: string;
@@ -66,6 +67,7 @@ function formatDate(dateString: string): string {
 }
 
 export default function TorrentsPage(): React.ReactElement {
+  const ownMusic = useOwnMusic();
   const [torrents, setTorrents] = useState<Torrent[]>([]);
   const [total, setTotal] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
@@ -202,6 +204,8 @@ export default function TorrentsPage(): React.ReactElement {
           </button>
         </div>
 
+        <SeedBanner music={ownMusic} />
+
         {/* Sort Controls */}
         <div className="flex items-center gap-2">
           <SortIcon className="text-text-muted" size={16} />
@@ -255,63 +259,65 @@ export default function TorrentsPage(): React.ReactElement {
         {!isLoading && torrents.length > 0 && (
           <div className="space-y-2">
             {torrents.map((torrent) => (
-                <Link
-                  key={torrent.id}
-                  href={`/torrents/${torrent.id}`}
-                  className={cn(
-                    'flex items-center gap-3 rounded-sm border border-transparent px-3 py-2',
-                    'hover:border-accent-primary/30 hover:bg-bg-hover',
-                    'transition-colors'
-                  )}
-                >
-                  {/* Thumbnail */}
-                  <MediaThumbnail
-                    src={torrent.posterUrl ?? torrent.coverUrl ?? undefined}
-                    alt={torrent.cleanTitle ?? torrent.name}
-                    contentType={
-                      torrent.contentType === 'music' ? 'music' :
-                      torrent.contentType === 'movie' ? 'movie' :
-                      torrent.contentType === 'tvshow' ? 'tvshow' :
-                      torrent.contentType === 'book' ? 'book' :
-                      torrent.contentType === 'ebook' ? 'ebook' :
-                      torrent.contentType === 'video' ? 'video' :
-                      torrent.contentType === 'audio' ? 'audio' :
-                      'other'
-                    }
-                    className="w-12 h-16 shrink-0"
-                  />
-                  
-                  {/* Name */}
-                  <div className="min-w-0 flex-1">
-                    <span className="truncate text-sm text-text-primary block" title={torrent.name}>
-                      {torrent.cleanTitle ?? torrent.name}
-                    </span>
-                    {torrent.contentType ? <span className="text-xs text-text-muted capitalize">{torrent.contentType}</span> : null}
-                  </div>
-                  
-                  {/* Stats */}
-                  <div className="flex items-center gap-4 text-xs text-text-muted shrink-0">
-                    <span className="w-16 text-right">{formatBytes(torrent.totalSize)}</span>
-                    <span className="w-12 text-right hidden md:block">{torrent.fileCount} files</span>
-                    {torrent.seeders !== null && torrent.seeders !== undefined && (
-                      <span className={cn(
-                        'w-12 text-right',
-                        torrent.seeders > 10 ? 'text-green-400' :
-                        torrent.seeders > 0 ? 'text-yellow-400' : 'text-red-400'
-                      )}>
-                        {torrent.seeders} S
-                      </span>
+                <div key={torrent.id} className="flex items-center gap-2">
+                  <Link
+                    href={`/torrents/${torrent.id}`}
+                    className={cn(
+                      'flex min-w-0 flex-1 items-center gap-3 rounded-sm border border-transparent px-3 py-2',
+                      'hover:border-accent-primary/30 hover:bg-bg-hover',
+                      'transition-colors'
                     )}
-                    {torrent.leechers !== null && torrent.leechers !== undefined && (
-                      <span className="w-10 text-right hidden sm:block">
-                        {torrent.leechers} L
+                  >
+                    {/* Thumbnail */}
+                    <MediaThumbnail
+                      src={torrent.posterUrl ?? torrent.coverUrl ?? undefined}
+                      alt={torrent.cleanTitle ?? torrent.name}
+                      contentType={
+                        torrent.contentType === 'music' ? 'music' :
+                        torrent.contentType === 'movie' ? 'movie' :
+                        torrent.contentType === 'tvshow' ? 'tvshow' :
+                        torrent.contentType === 'book' ? 'book' :
+                        torrent.contentType === 'ebook' ? 'ebook' :
+                        torrent.contentType === 'video' ? 'video' :
+                        torrent.contentType === 'audio' ? 'audio' :
+                        'other'
+                      }
+                      className="w-12 h-16 shrink-0"
+                    />
+                  
+                    {/* Name */}
+                    <div className="min-w-0 flex-1">
+                      <span className="truncate text-sm text-text-primary block" title={torrent.name}>
+                        {torrent.cleanTitle ?? torrent.name}
                       </span>
-                    )}
-                    <span className="w-20 text-right hidden lg:block">
-                      {formatDate(torrent.createdAt)}
-                    </span>
-                  </div>
-                </Link>
+                      {torrent.contentType ? <span className="text-xs text-text-muted capitalize">{torrent.contentType}</span> : null}
+                    </div>
+                  
+                    {/* Stats */}
+                    <div className="flex items-center gap-4 text-xs text-text-muted shrink-0">
+                      <span className="w-16 text-right">{formatBytes(torrent.totalSize)}</span>
+                      <span className="w-12 text-right hidden md:block">{torrent.fileCount} files</span>
+                      {torrent.seeders !== null && torrent.seeders !== undefined && (
+                        <span className={cn(
+                          'w-12 text-right',
+                          torrent.seeders > 10 ? 'text-green-400' :
+                          torrent.seeders > 0 ? 'text-yellow-400' : 'text-red-400'
+                        )}>
+                          {torrent.seeders} S
+                        </span>
+                      )}
+                      {torrent.leechers !== null && torrent.leechers !== undefined && (
+                        <span className="w-10 text-right hidden sm:block">
+                          {torrent.leechers} L
+                        </span>
+                      )}
+                      <span className="w-20 text-right hidden lg:block">
+                        {formatDate(torrent.createdAt)}
+                      </span>
+                    </div>
+                  </Link>
+                  <SeedButton music={ownMusic} infohash={torrent.infohash} name={torrent.cleanTitle ?? torrent.name} />
+                </div>
             ))}
           </div>
         )}
