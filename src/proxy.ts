@@ -405,6 +405,9 @@ const PROFILE_EXEMPT_PATHS = [
   // Where the home page sends a member in legal mode: account-level, like /pricing.
   '/features',
   '/free-music',
+  // Connecting ChatGPT or a terminal is account-level: a detour to /select-profile loses the request.
+  '/oauth',
+  '/mcp',
   '/api/auth',
   '/api/profiles',
   // The nixamp OAuth round trip. Bouncing somebody to /select-profile in the
@@ -463,6 +466,9 @@ const PUBLIC_PATHS = [
   '/api/supported-coins',
   // Our own music as torrents, for anybody (src/lib/own-music).
   '/free-music',
+  // The MCP server and its sign-in carry their own tokens (src/app/mcp, src/app/oauth).
+  '/mcp',
+  '/oauth',
   // The torlink installer a machine downloads with curl; it holds no secret.
   '/torlink',
   '/terms',
@@ -664,7 +670,10 @@ export async function proxy(request: NextRequest): Promise<Response> {
   // meta-externalagent and friends, the sales page at /crawl for anyone, and
   // null for people, search engines and retrieval crawlers -- who fall
   // through to the behaviour below. A refused crawler never reaches Supabase.
-  const answer = await gateway.handle(request);
+  // The MCP server is not a page to crawl: ChatGPT calls it for a signed-in person, under a
+  // name the gateway would charge, and its token is checked in the route.
+  const agentCall = /^\/(mcp|oauth|\.well-known\/(oauth-|openid-configuration))(\/|$|protected|authorization)/.test(request.nextUrl.pathname);
+  const answer = agentCall ? null : await gateway.handle(request);
   if (answer) return answer;
 
   const { pathname } = request.nextUrl;
