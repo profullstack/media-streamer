@@ -6,7 +6,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { SeedMyFiles } from './seed-my-files';
+import { nextName, SeedMyFiles } from './seed-my-files';
 
 const OWN = 'own-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const POOL = 'pool-cccccccc-cccc-4ccc-8ccc-cccccccccccc';
@@ -144,6 +144,45 @@ describe('SeedMyFiles', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Seed it on all 2 of my boxes' }));
     expect(await screen.findByText('Seeding on 2 of 2 boxes, with no time limit')).toBeTruthy();
     expect(calls.filter((call) => call.method === 'PUT').map((call) => call.url)).toEqual([`/api/seedbox/own-seed/${POOL}/${HASH}/files/0?offset=0`]);
+  });
+
+  it('gives the torrent another name when a box already has a different one of that name', async () => {
+    const taken = 'That seedbox refused: name already in use by another torrent.';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+        const url = String(input);
+        const method = init.method ?? 'GET';
+        const body = typeof init.body === 'string' ? (JSON.parse(init.body) as Record<string, string>) : null;
+        calls.push({ url, method, body });
+        if (url === '/api/seedbox/own-seed' && method === 'GET') return Response.json(targets.body);
+        if (url.endsWith('/overview')) return Response.json({ boxes: [{ torrents: [{ name: 'talk.mp3' }, { name: 'Talk (v2).mp3' }, { name: null }] }] });
+        if (url === '/api/seedbox/own-seed' && method === 'POST') {
+          const torrent = Buffer.from(String(body?.torrent), 'base64').toString('latin1');
+          if (torrent.includes('4:name8:talk.mp3')) return Response.json({ error: taken }, { status: 502 });
+          return Response.json({ targetId: OWN, api: `/api/seedbox/own-seed/${OWN}/${HASH}`, view: view() });
+        }
+        if (method === 'PUT') return new Promise<Response>(() => undefined);
+        return Response.json(view());
+      })
+    );
+    render(<SeedMyFiles />);
+    await screen.findByText(/It will seed on all 2 of your boxes/);
+    fireEvent.change(screen.getByLabelText('Choose files'), { target: { files: [new File([new Uint8Array(300_000).fill(3)], 'talk.mp3')] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Make the torrent' }));
+    await screen.findByText(/^Infohash: [0-9a-f]{40}$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Seed it on all 2 of my boxes' }));
+    expect(await screen.findByText('Not seeding yet: uploading to Home box')).toBeTruthy();
+    expect(screen.getByText(/this one is called "talk \(v3\)\.mp3"/)).toBeTruthy();
+    // One refusal is enough: the other boxes are not asked with a name that is taken.
+    const opens = calls.filter((call) => call.method === 'POST' && call.url === '/api/seedbox/own-seed');
+    expect(opens.map((call) => (call.body as { target: string }).target)).toEqual([OWN, OWN]);
+  });
+
+  it('counts versions up', () => {
+    expect(nextName('Þrøngva', ['Þrøngva'], false)).toBe('Þrøngva (v2)');
+    expect(nextName('Þrøngva (v2)', ['Þrøngva', 'þrøngva (V2)'], false)).toBe('Þrøngva (v3)');
+    expect(nextName('Vol. 2', [], false)).toBe('Vol. 2 (v2)');
   });
 
   it('says to connect a box when the account has none, and still makes the torrent', async () => {
