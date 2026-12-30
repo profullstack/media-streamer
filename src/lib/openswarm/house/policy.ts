@@ -77,31 +77,32 @@ export function housePolicy(
 }
 
 /**
- * What a request posted from the site pays per GiB-month, as the wire's
- * six-decimal string. `OPENSWARM_HOUSE_PRICE_USD_PER_GIB_MONTH`, default
- * 0.008590: the $0.008 per GB a month our seedbox rental charges (Anthony,
- * 2026-12-02: double what c0mpute charges for storage), restated per GiB.
+ * What the seeder of a request posted from the site earns per GiB-month, as the
+ * wire's six-decimal string. `OPENSWARM_HOUSE_PRICE_USD_PER_GIB_MONTH`, default
+ * 0.008000: with the hub's part on top (HUB_FEE_BPS) the member pays $0.01, so
+ * 100 GB for a month is $1.00 (Anthony, 2026-12-30).
  */
 export function hirePrice(env: EnvReader = processEnv): string {
   const raw = env('OPENSWARM_HOUSE_PRICE_USD_PER_GIB_MONTH')?.trim() ?? '';
-  return /^\d{1,6}\.\d{6}$/.test(raw) && toMicros(raw) > 0n ? raw : '0.008590';
+  return /^\d{1,6}\.\d{6}$/.test(raw) && toMicros(raw) > 0n ? raw : '0.008000';
 }
 
 /**
- * The smallest budget a request escrows. `OPENSWARM_HOUSE_MIN_USD`, default
- * $1: the seedbox GB packs are sized so the smallest CoinPay payment is a
- * dollar, and a few cents of seeding is not a payment worth anybody's fee.
+ * The smallest budget a request escrows for each 30 days. `OPENSWARM_HOUSE_MIN_USD`,
+ * default $0.80: $1.00 to the member, the price of one torrent for a month at
+ * any size up to 100 GB (HIRE_OFFER).
  */
 export function hireMinBudget(env: EnvReader = processEnv): string {
   const raw = env('OPENSWARM_HOUSE_MIN_USD')?.trim() ?? '';
-  return /^\d{1,6}\.\d{6}$/.test(raw) ? raw : '1.000000';
+  return /^\d{1,6}\.\d{6}$/.test(raw) ? raw : '0.800000';
 }
 
 /**
  * The price a request is posted at: the house rate, raised when the request is
- * so small that the rate would not reach the minimum budget. Raising the rate
- * rather than adding a fee keeps the hub's one rule about money intact: what
- * the requester escrows is what the seeder can earn.
+ * so small that the rate would not reach the minimum. The minimum is per 30
+ * days and never for less than 30: a shorter request pays for the month, a
+ * longer one pays by the day. The raised rate is rounded DOWN, so $1.00 stays
+ * $1.00 and is not pushed to $1.01 by a millionth.
  */
 export function hirePriceFor(
   request: { sizeBytes: number; days: number },
@@ -111,7 +112,7 @@ export function hirePriceFor(
   const GIB = 1_073_741_824n;
   const bytes = BigInt(Math.max(1, Math.floor(request.sizeBytes)));
   const days = BigInt(Math.max(1, Math.floor(request.days)));
-  // The rate at which price x bytes x days / (GiB x 30) first reaches the minimum, rounded up.
-  const needed = (toMicros(hireMinBudget(env)) * GIB * 30n + bytes * days - 1n) / (bytes * days);
+  const minimum = (toMicros(hireMinBudget(env)) * (days > 30n ? days : 30n)) / 30n;
+  const needed = (minimum * GIB * 30n) / (bytes * days);
   return needed > base ? { priceUsdPerGibMonth: fromMicros(needed), raised: true } : { priceUsdPerGibMonth: fromMicros(base), raised: false };
 }

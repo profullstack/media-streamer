@@ -717,7 +717,7 @@ export function HireSeeder(): React.ReactElement {
               <dd>${quote.budgetUsd}</dd>
             </div>
             <div>
-              <dt className="text-text-muted">Hub fee, 1 percent</dt>
+              <dt className="text-text-muted">Our part, 20% of what you pay</dt>
               <dd>${quote.feeUsd}</dd>
             </div>
             <div>
@@ -728,7 +728,7 @@ export function HireSeeder(): React.ReactElement {
           <p className="mt-2 break-all text-xs text-text-muted">Infohash: {quote.infohash}</p>
           {quote.priceRaised ? (
             <p className="mt-2 text-xs text-text-muted">
-              The smallest request escrows $1.00, so the rate per GiB-month is higher than usual for one this small.
+              The price is $1 a month per torrent for anything up to 100 GB, so the rate per GiB-month is higher for a small one. Fewer than 30 days costs the same as 30.
             </p>
           ) : null}
           <p className="mt-2 text-xs text-text-muted">

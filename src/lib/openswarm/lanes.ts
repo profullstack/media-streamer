@@ -15,8 +15,9 @@
  * is agreed, so it survives a party later changing kind, and so we can see
  * which lane is actually growing rather than guessing.
  *
- * The hub takes **1 percent** of what crosses it. It is charged to whoever is
- * paying, on top of what they quoted, and is never taken out of a seeder's or
+ * A payment splits **80/20**: the seeder's budget is 80 percent of it and the
+ * hub keeps 20 (it was 1 percent until 2026-12-30, which did not cover a
+ * payment's own fees). The hub's part is charged to whoever is paying, on top of what they quoted, and is never taken out of a seeder's or
  * a relay's earnings: a promised floor is what the seeder is paid.
  */
 import { fromMicros, toMicros } from './records';
@@ -26,8 +27,11 @@ export type Lane = 'h2h' | 'h2b' | 'b2h' | 'b2b';
 
 export const LANES: readonly Lane[] = ['h2h', 'h2b', 'b2h', 'b2b'];
 
-/** The reference hub's cut, in basis points. 100 bps is 1 percent. */
-export const HUB_FEE_BPS = 100;
+/**
+ * The hub's cut, in basis points OF THE BUDGET it is added to: 2500 on a $0.80
+ * budget is $0.20, which is 20 percent of the $1.00 paid.
+ */
+export const HUB_FEE_BPS = 2_500;
 
 export function isPartyKind(value: unknown): value is PartyKind {
   return value === 'human' || value === 'bit';

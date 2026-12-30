@@ -8,6 +8,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { MainLayout } from '@/components/layout';
 import { cn } from '@/lib/utils';
@@ -294,6 +295,28 @@ export default function PricingPage(): React.ReactElement {
             See everything a plan includes
           </a>
         </p>
+
+        {/* Hiring a seeder: /swarm itself is for members, so its price is said here (HUB_FEE_BPS, hirePrice). */}
+        <section
+          id="seeding"
+          className="mx-auto max-w-3xl rounded-2xl border border-border-subtle bg-bg-secondary p-6 text-center"
+        >
+          <h2 className="text-xl font-semibold text-text-primary">Keep a torrent seeded</h2>
+          <p className="mt-2">
+            <span className="text-4xl font-bold text-text-primary">$1</span>{' '}
+            <span className="text-text-muted">/month per torrent, up to 100 GB</span>
+          </p>
+          <p className="mx-auto mt-3 max-w-xl text-sm text-text-secondary">
+            Our seedboxes keep it online and check it every six hours. Larger torrents, up to 500 GB, are $0.01 per GB a
+            month. For openly licensed and public domain torrents only. Needs a paid plan, from $4.99 a year.
+          </p>
+          <Link
+            href="/swarm"
+            className="mt-4 inline-block rounded-lg bg-accent-primary px-5 py-2.5 font-medium text-white hover:bg-accent-primary/90"
+          >
+            Hire a seeder
+          </Link>
+        </section>
 
         {/* Payment Methods */}
         <div className="text-center">

@@ -2,7 +2,7 @@
  * The hub's arithmetic and its record rules.
  *
  * These are the parts that carry money and consent, so they are tested without
- * a database: canonical bytes and signatures, the four lanes, the 1 percent,
+ * a database: canonical bytes and signatures, the four lanes, the 80/20 split,
  * what a proven period earns, and a README renderer that must never emit HTML
  * somebody put in their own README.
  */
@@ -176,18 +176,18 @@ describe('money', () => {
   });
 });
 
-describe('the hub takes one percent', () => {
-  it('is 100 basis points, rounded up to the micro', () => {
-    expect(HUB_FEE_BPS).toBe(100);
-    expect(feeOn('100.000000')).toBe('1.000000');
-    expect(totalWithFee('100.000000')).toBe('101.000000');
+describe('a payment splits 80/20', () => {
+  it('is 25 percent on top of the budget, rounded up to the micro', () => {
+    expect(HUB_FEE_BPS).toBe(2_500);
+    expect(feeOn('0.800000')).toBe('0.200000');
+    expect(totalWithFee('0.800000')).toBe('1.000000');
     // Rounded up, so a fraction of a micro is never quietly the hub's loss.
-    expect(feeOn('0.000050')).toBe('0.000001');
+    expect(feeOn('0.000001')).toBe('0.000001');
   });
 
   it('is charged on top, so a quoted budget is what reaches the seeders', () => {
     const budget = '12.000000';
-    expect(totalWithFee(budget)).toBe('12.120000');
+    expect(totalWithFee(budget)).toBe('15.000000');
     // The budget itself is untouched: the fee is the payer's, not the seeder's.
     expect(budget).toBe('12.000000');
   });

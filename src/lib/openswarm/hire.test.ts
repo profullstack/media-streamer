@@ -161,15 +161,15 @@ describe('reading a request', () => {
 
 describe('the quote', () => {
   it('is the hub arithmetic at the house rate, charged in whole cents rounded up', () => {
-    // 500 GiB for 90 days at $0.008590: 0.00859 x 500 x 3 = $12.885, plus 1 percent.
+    // 500 GiB for 90 days at $0.008: 0.008 x 500 x 3 = $12 to the seeder, $3 to the hub.
     const quote = quoteHire(readHireRequest({ ...base, sizeBytes: 500 * GIB, days: 90 }), env);
     expect(quote).toMatchObject({
-      priceUsdPerGibMonth: '0.008590',
+      priceUsdPerGibMonth: '0.008000',
       priceRaised: false,
-      budgetUsd: '12.885000',
-      feeUsd: '0.128850',
-      totalUsd: '13.013850',
-      chargeUsd: 13.02,
+      budgetUsd: '12.000000',
+      feeUsd: '3.000000',
+      totalUsd: '15.000000',
+      chargeUsd: 15,
       // An open licence does not depend on who is asking: no claim window.
       claimHours: 0,
     });
@@ -180,9 +180,19 @@ describe('the quote', () => {
 
   it('raises the rate, not the fee, when a small request would not reach a dollar', () => {
     const quote = quoteHire(readHireRequest(base), env);
-    expect(quote).toMatchObject({ priceUsdPerGibMonth: '0.500000', priceRaised: true, budgetUsd: '1.000000', totalUsd: '1.010000', chargeUsd: 1.01 });
+    expect(quote).toMatchObject({ priceUsdPerGibMonth: '0.400000', priceRaised: true, budgetUsd: '0.800000', feeUsd: '0.200000', totalUsd: '1.000000', chargeUsd: 1 });
     // The seeder can earn all of what is escrowed: nothing is skimmed to make the minimum.
-    expect(hirePriceFor({ sizeBytes: MIN_HIRE_BYTES, days: 1 }, env).priceUsdPerGibMonth).toBe('30720.000000');
+    expect(hirePriceFor({ sizeBytes: MIN_HIRE_BYTES, days: 1 }, env).priceUsdPerGibMonth).toBe('24576.000000');
+  });
+
+  it('is $1 a month per torrent at any size up to 100 GB, and never a cent more', () => {
+    const charge = (sizeBytes: number, days: number): number => quoteHire(readHireRequest({ ...base, sizeBytes, days }), env).chargeUsd;
+    for (const bytes of [MIN_HIRE_BYTES, 123_456_789, 7 * GIB + 1, 33 * GIB, 99_999_999_999, 100 * GIB]) {
+      expect(charge(bytes, 30)).toBe(1);
+      expect(charge(bytes, 1)).toBe(1);
+      expect(charge(bytes, 90)).toBe(3);
+    }
+    expect(charge(200 * GIB, 30)).toBe(2);
   });
 
   it('says before any money moves whether our seedboxes would take it', () => {
@@ -304,7 +314,7 @@ describe('posting a request', () => {
 
     // The offer is signed with the same key, asks for one seeder, and is not funded yet.
     const [offer] = db.rows('openswarm_offers');
-    expect(offer).toMatchObject({ id: posted.offerId, requester_key: key, status: 'unpaid', seeders_min: 1, seeders_max: 1, budget_usd: 1, fee_usd: 0.01 });
+    expect(offer).toMatchObject({ id: posted.offerId, requester_key: key, status: 'unpaid', seeders_min: 1, seeders_max: 1, budget_usd: 0.8, fee_usd: 0.2 });
     expect(offer.trackers).toEqual(['udp://tracker.test:1337']);
     expect(verifiedBy(offer.record as SignedRecord, key as string)).toBe(true);
     // With no window to wait out, its term starts as it is written.
@@ -313,7 +323,7 @@ describe('posting a request', () => {
 
     // The payment is for the quoted total and carries what the webhook dispatches on.
     expect(payments[0]).toMatchObject({
-      amount: 1.01,
+      amount: 1,
       metadata: { type: OFFER_PAYMENT_TYPE, offerId: posted.offerId },
       webhookUrl: 'https://bittorrented.com/api/webhooks/coinpayportal',
     });
@@ -340,7 +350,7 @@ describe('posting a request', () => {
     };
     const posted = await postHire(ALICE, { ...base, consent: true }, down);
     expect(posted).toMatchObject({ paymentUrl: null, paymentError: 'Checkout is not available right now' });
-    expect((await listMyRequests(ALICE)).requests).toMatchObject([{ offerId: posted.offerId, state: 'unpaid', chargeUsd: 1.01 }]);
+    expect((await listMyRequests(ALICE)).requests).toMatchObject([{ offerId: posted.offerId, state: 'unpaid', chargeUsd: 1 }]);
   });
 
   it('never sends the browser anywhere but a CoinPay payment page', async () => {
@@ -407,8 +417,8 @@ describe('paying for an offer', () => {
     await expect(checkoutOffer('sha256:nothing', key, {}, deps())).rejects.toMatchObject({ status: 404 });
 
     const again = await checkoutOffer(offerId, key, { blockchain: 'USDC_POL' }, deps());
-    expect(again).toMatchObject({ offerId, amountUsd: 1.01, totalUsd: '1.010000', paymentUrl: 'https://coinpayportal.com/pay/pay-2' });
-    expect(payments[1]).toMatchObject({ blockchain: 'USDC_POL', amount: 1.01 });
+    expect(again).toMatchObject({ offerId, amountUsd: 1, totalUsd: '1.000000', paymentUrl: 'https://coinpayportal.com/pay/pay-2' });
+    expect(payments[1]).toMatchObject({ blockchain: 'USDC_POL', amount: 1 });
   });
 
   it('funds the offer once, however many times CoinPay says so', async () => {
@@ -477,8 +487,17 @@ describe('paying for an offer', () => {
   it('accepts an earlier payment page the member paid after opening a second one', async () => {
     const { offerId, key } = await posted();
     await checkoutOffer(offerId, key, {}, deps()); // pay-2 is now the bound one
-    expect(await confirmed(offerId, 'pay-1', '1.01')).toMatchObject({ handled: true, action: 'paid' });
+    expect(await confirmed(offerId, 'pay-1', '1.00')).toMatchObject({ handled: true, action: 'paid' });
     expect(db.rows('openswarm_offers')[0]).toMatchObject({ status: 'pending', payment_id: 'pay-1' });
+  });
+
+  it('keeps an offer at the price it was quoted, when the hub\'s part has changed since', async () => {
+    const { offerId, key } = await posted();
+    // Posted before 2026-12-30: a $1.00 budget and 1 percent.
+    Object.assign(db.rows('openswarm_offers')[0], { budget_usd: 1, fee_usd: 0.01 });
+    expect((await listMyRequests(ALICE)).requests[0].chargeUsd).toBe(1.01);
+    expect(await checkoutOffer(offerId, key, {}, deps())).toMatchObject({ amountUsd: 1.01, totalUsd: '1.010000' });
+    expect(await confirmed(offerId, 'pay-1', '1.01')).toMatchObject({ handled: true, action: 'paid' });
   });
 
   it('answers an unknown offer without retrying, and leaves an expired payment unpaid', async () => {

@@ -12,8 +12,8 @@
  *   there and on what basis, it is signed by the key that claims it, and a
  *   public claim waits out a window in which a notice can void it.
  *
- *   A promised floor is what the seeder is paid. The hub's 1 percent is
- *   charged to whoever is paying, on top of what they quoted, and never comes
+ *   A promised floor is what the seeder is paid. The hub's part (HUB_FEE_BPS)
+ *   is charged to whoever is paying, on top of what they quoted, and never comes
  *   out of a seeder's earnings.
  */
 import { createServerClient } from '@/lib/supabase';
@@ -1176,7 +1176,7 @@ export function hubRecord(requestOrigin: string): Record<string, unknown> {
     name: 'BitTorrented',
     base: `${origin}/api/openswarm`,
     networks: ['eip155:8453', 'eip155:137', 'eip155:1'],
-    // 1 percent, and it is charged to whoever is paying.
+    // On top of the budget, and charged to whoever is paying.
     minHubBps: HUB_FEE_BPS,
     payout: { minUsd: '1.000000', schedule: 'daily' },
     passDays: 30,
