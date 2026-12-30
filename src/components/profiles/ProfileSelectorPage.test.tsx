@@ -65,13 +65,8 @@ describe('ProfileSelectorPage', () => {
     }) as any;
   });
 
-  it('redirects to home when no profile selection is needed', async () => {
-    render(<ProfileSelectorPage />);
-
-    await waitFor(() => {
-      expect(mockPush).toHaveBeenCalledWith('/');
-    });
-  });
+  // Leaving the page is covered in profile-selector-leave.test.tsx, which the suite runs
+  // (this file is on vitest.config.ts's exclude list).
 
   it('shows selector when switch=1 is present even if profile selection is not required', async () => {
     mockUseSearchParams.mockReturnValue({

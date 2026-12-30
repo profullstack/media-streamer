@@ -6,17 +6,21 @@
 
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ProfileSelector } from './ProfileSelector';
 import { LoadingSpinner } from '@/components/ui/icons';
 import { useAuth } from '@/hooks/use-auth';
+import { sameOriginPath } from '@/lib/safe-redirect';
 import type { Profile } from '@/lib/profiles/types';
 
 export function ProfileSelectorPage(): React.ReactElement {
   const router = useRouter();
   const searchParams = useSearchParams();
   const forceSwitch = searchParams.get('switch') === '1';
+  // Where the member was going when the proxy sent them here (?redirect=/seedboxes), kept on this site.
+  const destination = sameOriginPath(searchParams.get('redirect'), '/');
+  const leaving = useRef(false);
   const { hasFamilyPlan, needsProfileSelection, isLoading: isAuthLoading, isLoggedIn, selectProfile } = useAuth();
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -26,10 +30,19 @@ export function ProfileSelectorPage(): React.ReactElement {
   useEffect(() => {
     if (!isAuthLoading && !isLoggedIn) {
       router.push('/login');
-    } else if (!isLoading && !needsProfileSelection && !forceSwitch && !isAuthLoading) {
-      router.push('/');
+    } else if (!isLoading && !needsProfileSelection && !forceSwitch && !isAuthLoading && !leaving.current) {
+      // A full page load, never router.push. The member got here because the
+      // proxy answered their navigation to this very destination with a
+      // redirect to /select-profile, and the client router remembers that
+      // answer: a soft navigation back to it is served from that memory, lands
+      // on the page we are already on, and the screen sits on "Redirecting..."
+      // for good (2026-12-30: "this hangs ... after selecting my profile when
+      // logging in"). A real request carries the profile cookie that was just
+      // set, and the proxy lets it through.
+      leaving.current = true;
+      window.location.assign(destination);
     }
-  }, [isLoading, isAuthLoading, isLoggedIn, needsProfileSelection, forceSwitch, router]);
+  }, [isLoading, isAuthLoading, isLoggedIn, needsProfileSelection, forceSwitch, router, destination]);
 
   // Load profiles
   const loadProfiles = useCallback(async () => {
