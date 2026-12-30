@@ -25,6 +25,7 @@ interface Card {
 }
 
 const FREE: Card[] = [
+  { key: 'free-music', label: 'Free music torrents', blurb: 'Every album by our own AI-made bands, free to download and seed.', href: '/free-music' },
   { key: 'podcasts', label: 'Podcasts', blurb: 'Subscribe to any show and play it here.', href: '/podcasts' },
   { key: 'email', label: 'Email', blurb: 'Read your own mailboxes in one place.', href: '/email' },
   { key: 'party-join', label: 'Join watch parties', blurb: 'Got a party code? Watch along, in sync, with chat.', href: '/watch-party' },

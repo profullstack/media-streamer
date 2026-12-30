@@ -23,11 +23,17 @@ export const metadata: Metadata = {
   alternates: { canonical: '/seeded' },
 };
 
-export default async function SeededPage(): Promise<React.ReactElement> {
+const PER_PAGE = 50;
+
+export default async function SeededPage({ searchParams }: { searchParams: Promise<{ page?: string }> }): Promise<React.ReactElement> {
+  const page = Math.max(1, Math.floor(Number((await searchParams).page)) || 1);
+  let more = false;
   let torrents: SeededTorrent[] = [];
   let error: string | null = null;
   try {
-    torrents = await listSeededHere(100);
+    const rows = await listSeededHere(PER_PAGE + 1, (page - 1) * PER_PAGE);
+    more = rows.length > PER_PAGE;
+    torrents = rows.slice(0, PER_PAGE);
   } catch {
     error = 'The list could not be read just now.';
   }
@@ -53,6 +59,14 @@ export default async function SeededPage(): Promise<React.ReactElement> {
             .
           </p>
         </header>
+
+        <p className="rounded-lg border border-border-subtle bg-bg-secondary p-4 text-sm text-text-secondary">
+          Our own bands, every album and discography:{' '}
+          <Link href="/free-music" className="text-accent-primary hover:underline">
+            free music torrents
+          </Link>
+          .
+        </p>
 
         {error ? <p className="text-status-error">{error}</p> : null}
 
@@ -96,6 +110,23 @@ export default async function SeededPage(): Promise<React.ReactElement> {
             Nothing is seeded here yet. The first torrent somebody uploads to our seedboxes shows up on this page.
           </p>
         )}
+
+        {page > 1 || more ? (
+          <nav aria-label="Pages" className="flex justify-between text-sm">
+            {page > 1 ? (
+              <Link href={`/seeded?page=${page - 1}`} className="text-accent-primary hover:underline">
+                Newer
+              </Link>
+            ) : (
+              <span />
+            )}
+            {more ? (
+              <Link href={`/seeded?page=${page + 1}`} className="text-accent-primary hover:underline">
+                Older
+              </Link>
+            ) : null}
+          </nav>
+        ) : null}
       </div>
     </MainLayout>
   );

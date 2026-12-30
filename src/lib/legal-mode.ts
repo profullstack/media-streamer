@@ -84,6 +84,8 @@ const ALLOWED = [
   // (src/lib/torrent-index/seeded-here.ts). Not the index: that stays off.
   '/seeded',
   '/api/seeded',
+  // Our own bands' albums as torrents (src/lib/own-music): we own the copyright of every row.
+  '/free-music',
   // podcasts: publishers distribute these freely by RSS; we play their feeds
   '/podcasts',
   '/api/podcasts',

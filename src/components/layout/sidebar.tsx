@@ -33,6 +33,7 @@ import {
   SearchPlusIcon,
   NewsIcon,
   RadioIcon,
+  MusicIcon,
   SpotifyIcon,
   RssIcon,
   HeartIcon,
@@ -65,6 +66,8 @@ const mainNavItems: NavItem[] = [
   { href: '/swarm', label: 'Swarm Market', icon: MagnetIcon },
   // What our own seedboxes hold by upload (src/app/seeded): open to every member.
   { href: '/seeded', label: 'Seeded Here', icon: DownloadIcon, requiresAuth: true },
+  // Our own bands' albums as torrents (src/app/free-music): open to everybody.
+  { href: '/free-music', label: 'Free Music', icon: MusicIcon },
   { href: '/vod/manage', label: 'VOD Providers', icon: MovieIcon, requiresAuth: true },
   { href: '/news', label: 'News', icon: NewsIcon, requiresPaid: true },
   { href: '/finance', label: 'Finance', icon: FinanceIcon, requiresPaid: true },

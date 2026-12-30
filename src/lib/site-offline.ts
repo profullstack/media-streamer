@@ -91,6 +91,10 @@ const INVITE_ONLY_OPEN = [
   '/pricing',
   '/features',
   '/api/supported-coins',
+  // Our own bands' albums as torrents, promoted outside the site (src/lib/own-music). Its
+  // list is its own table of works we own, never the index.
+  '/free-music',
+  '/api/public/free-music',
   // Our own seedbox capacity and its per-GB price, shown on /features (src/lib/seedbox/rental).
   '/api/public/seedbox-hosts',
   // Whether signups are open (src/lib/open-signups.ts): /invite-only and /signup ask it.
