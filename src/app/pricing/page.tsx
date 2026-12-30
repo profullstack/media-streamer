@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { MainLayout } from '@/components/layout';
+import { SignupLine } from '@/components/account/signup-line';
 import { cn } from '@/lib/utils';
 import { useSupportedCoins } from '@/hooks/use-supported-coins';
 import { PAID_FEATURES, WATCH_PARTY_HOST } from '@/lib/legal-mode';
@@ -205,10 +206,7 @@ export default function PricingPage(): React.ReactElement {
           </p>
           {!authLoading && !isLoggedIn ? (
             <p className="text-text-secondary text-sm max-w-lg mx-auto mt-3">
-              Accounts are invite only. Have an invite?{' '}
-              <a href="/signup" className="text-accent-primary hover:underline">Create your account</a>
-              {' · '}
-              <a href="/login?redirect=%2Fpricing" className="text-accent-primary hover:underline">Sign in</a>
+              <SignupLine back="/pricing" />
             </p>
           ) : null}
         </div>
@@ -311,7 +309,7 @@ export default function PricingPage(): React.ReactElement {
             month. For openly licensed and public domain torrents only. Needs a paid plan, from $4.99 a year.
           </p>
           <Link
-            href="/swarm"
+            href={isLoggedIn ? '/swarm' : '/hire-a-seeder'}
             className="mt-4 inline-block rounded-lg bg-accent-primary px-5 py-2.5 font-medium text-white hover:bg-accent-primary/90"
           >
             Hire a seeder

@@ -12,6 +12,7 @@
 
 import Link from 'next/link';
 import { MainLayout } from '@/components/layout';
+import { SignupLine } from '@/components/account/signup-line';
 import { useAuth } from '@/hooks/use-auth';
 import { PAID_FEATURES, WATCH_PARTY_HOST } from '@/lib/legal-mode';
 import { cn } from '@/lib/utils';
@@ -61,14 +62,7 @@ export default function FeaturesPage(): React.ReactElement {
           </p>
           {!isLoading && !isLoggedIn ? (
             <p className="mt-3 text-sm text-text-secondary">
-              Accounts are invite only. Have an invite?{' '}
-              <Link href="/signup" className="text-accent-primary hover:underline">
-                Create your account
-              </Link>
-              {' · '}
-              <Link href="/login?redirect=%2Ffeatures" className="text-accent-primary hover:underline">
-                Sign in
-              </Link>
+              <SignupLine back="/features" />
             </p>
           ) : null}
           {!isLoading && (!isPremium || onTrial) ? (

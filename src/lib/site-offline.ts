@@ -102,6 +102,8 @@ const INVITE_ONLY_OPEN = [
   // Our own bands' albums as torrents, promoted outside the site (src/lib/own-music). Its
   // list is its own table of works we own, never the index.
   '/free-music',
+  // What hiring a seeder costs, linked from outside. Nothing behind it.
+  '/hire-a-seeder',
   '/api/public/free-music',
   // Signing up to seed it: no account, the token in the path is the key (src/lib/own-music/seeders).
   '/api/public/music-seeders',

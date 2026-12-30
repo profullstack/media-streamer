@@ -86,6 +86,8 @@ const ALLOWED = [
   '/api/seeded',
   // Our own bands' albums as torrents (src/lib/own-music): we own the copyright of every row.
   '/free-music',
+  // The public price of keeping a torrent seeded; the form is /swarm, for members.
+  '/hire-a-seeder',
   // Publishing to that page from ChatGPT or a terminal, and signing those in: admins only,
   // checked in the routes (src/app/mcp, src/app/oauth).
   '/mcp',
