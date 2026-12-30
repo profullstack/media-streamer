@@ -24,6 +24,8 @@ export interface RentalHost {
   filesUrlEnv: string | null;
   addTokenEnv: string | null;
   filesTokenEnv: string | null;
+  /** The public address it takes BitTorrent peers on, when known. Admins only. */
+  peerIp?: string | null;
   active: boolean;
 }
 
@@ -59,6 +61,7 @@ export function toHost(row: Record<string, unknown>): RentalHost {
     filesUrlEnv: str(row.files_url_env),
     addTokenEnv: str(row.add_token_env),
     filesTokenEnv: str(row.files_token_env),
+    peerIp: str(row.peer_ip),
     active: row.active === true,
   };
 }
