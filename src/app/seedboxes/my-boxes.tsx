@@ -42,6 +42,7 @@ function peersLine(box: Box): string {
   if (box.incomingPeers === null) return 'could not be asked about peers';
   if (box.peerPort === null) return 'not listening for peers yet (it starts with its first torrent)';
   if (box.incomingPeers > 0) return `peers can connect in (${box.incomingPeers} so far, port ${box.peerPort})`;
+  if (box.seeding === 0) return `ready for peers (port ${box.peerPort}); nothing is seeding here yet`;
   return `no peer has connected in yet (port ${box.peerPort}); if that stays so, a firewall in front of it is closed`;
 }
 
