@@ -51,7 +51,23 @@ interface UploadView {
 }
 
 const POLL_MS = 5000;
-const RETRIES = 5;
+/**
+ * How much goes in one request. A request counts only when all of it arrives,
+ * so on a link that drops every few seconds a fixed 4 MB piece never lands and
+ * the upload sits on one number for ever (2026-12-30: 100 MB of 185, the same
+ * piece resent for half an hour). So it starts small, grows while pieces land
+ * quickly, and halves each time one is lost.
+ */
+const FIRST_CHUNK = 1024 * 1024;
+const MIN_CHUNK = 64 * 1024;
+const FAST_MS = 4000;
+const SLOW_MS = 15000;
+/** After a loss, this many quick pieces in a row before trying a bigger one again. */
+const CALM_AFTER_LOSS = 20;
+/** A request that has not finished by now is on a dead connection. */
+const CHUNK_TIMEOUT_MS = 60000;
+/** Losses in a row, at the smallest size by then, before giving up. */
+const RETRIES = 12;
 
 const secondary =
   'rounded-lg border border-border-default px-3 py-1.5 text-xs font-medium text-text-secondary hover:border-accent-primary disabled:opacity-50';
@@ -181,6 +197,8 @@ export function UploadFiles({
     try {
       let done = have;
       setSent(done);
+      let chunk = Math.min(FIRST_CHUNK, view.chunkBytes);
+      let calm = 0;
       for (const file of [...view.files].sort((a, b) => a.index - b.index)) {
         const source = match.matched.get(file.index);
         if (!source || file.have >= file.length) continue;
@@ -188,22 +206,34 @@ export function UploadFiles({
         let failures = 0;
         while (at < file.length) {
           if (control.signal.aborted) return;
-          const end = Math.min(at + view.chunkBytes, file.length);
+          const end = Math.min(at + chunk, file.length);
           let res: Response | null = null;
+          const began = Date.now();
+          const tooLong = new AbortController();
+          const giveUp = (): void => tooLong.abort();
+          const timer = setTimeout(giveUp, CHUNK_TIMEOUT_MS);
+          control.signal.addEventListener('abort', giveUp);
           try {
             res = await fetch(`${api}/files/${file.index}?offset=${at}`, {
               method: 'PUT',
               headers: { 'content-type': 'application/octet-stream' },
               body: source.file.slice(at, end),
-              signal: control.signal,
+              signal: tooLong.signal,
             });
           } catch {
             if (control.signal.aborted) return;
+          } finally {
+            clearTimeout(timer);
+            control.signal.removeEventListener('abort', giveUp);
           }
           const body = res ? ((await res.json().catch(() => ({}))) as { have?: number; error?: string }) : {};
           const before = at;
           if (res?.ok && typeof body.have === 'number') {
             at = body.have;
+            const took = Date.now() - began;
+            if (calm > 0) calm -= 1;
+            if (took > SLOW_MS) chunk = Math.max(Math.floor(chunk / 2), MIN_CHUNK);
+            else if (took < FAST_MS && calm === 0) chunk = Math.min(chunk * 2, view.chunkBytes);
           } else if (res && typeof body.have === 'number' && body.have !== at && body.have <= file.length) {
             // The seedbox holds a different amount than we thought (a retry that
             // had in fact landed, another tab): carry on from what it holds.
@@ -213,8 +243,10 @@ export function UploadFiles({
             throw new Error(body.error ?? `The upload was refused (${res.status})`);
           } else {
             failures += 1;
+            calm = CALM_AFTER_LOSS;
+            chunk = Math.max(Math.floor(chunk / 2), MIN_CHUNK);
             if (failures > RETRIES) throw new Error(body.error ?? 'The connection kept dropping. Your progress is kept: start again to carry on.');
-            await sleep(Math.min(30000, 1000 * 2 ** failures));
+            await sleep(Math.min(15000, 500 * 2 ** failures));
             continue;
           }
           if (at > before) failures = 0;

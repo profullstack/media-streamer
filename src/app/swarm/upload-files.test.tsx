@@ -143,4 +143,30 @@ describe('UploadFiles', () => {
     expect(await screen.findByRole('button', { name: /upload to the seedbox/i })).toBeTruthy();
     expect(calls.find((call) => call.method === 'POST')?.url).toBe('/api/openswarm/uploads/sha256%3Aoffer');
   });
+
+  it('sends smaller pieces when the link keeps dropping, so it still moves', async () => {
+    const MB = 1024 * 1024;
+    const length = 2 * MB;
+    let have = 0;
+    // Anything over 300 KB is lost on the way, as on a bad link.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+        const url = String(input);
+        const size = init.body instanceof Blob ? init.body.size : 0;
+        calls.push({ url, method: init.method ?? 'GET', size });
+        if (init.method === 'PUT') {
+          if (size > 300 * 1024) throw new TypeError('Failed to fetch');
+          have = Number(new URL(url, 'http://x').searchParams.get('offset')) + size;
+          return Response.json({ ok: true, have });
+        }
+        const files = [{ index: 0, path: 'clip.mp4', length, have }];
+        return Response.json(view({ totalBytes: length, chunkBytes: 4 * MB, files, ...(url.endsWith('/finish') ? { state: 'seeding' } : {}) }));
+      })
+    );
+    render(<UploadFiles offerId="sha256:offer" initialFiles={[picked('clip.mp4', length)]} autoStart />);
+    expect(await screen.findByText(/has every file and is seeding/i, {}, { timeout: 8000 })).toBeTruthy();
+    expect(have).toBe(length);
+    expect(calls.filter((call) => call.method === 'PUT')[0]?.size).toBe(MB);
+  }, 15000);
 });

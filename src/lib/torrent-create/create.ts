@@ -21,7 +21,10 @@
 import { bencode, concatBytes, type Bencodable } from './bencode';
 
 export const MIN_PIECE_LENGTH = 256 * 1024;
-export const MAX_PIECE_LENGTH = 16 * 1024 * 1024;
+export const MAX_PIECE_LENGTH = 32 * 1024 * 1024;
+/** Pieces go past this only when the .torrent would otherwise be too big to hand over (from about 390 GB). */
+const USUAL_MAX_PIECE_LENGTH = 16 * 1024 * 1024;
+const MANY_PIECES = 25_000;
 /** Aim for at most this many pieces: 20 bytes each, it keeps the .torrent small. */
 const TARGET_PIECES = 2000;
 /** A torrent of more files than this is not one a person picked by hand. */
@@ -72,7 +75,8 @@ export class TorrentCreateError extends Error {}
 /** A piece length that keeps the piece count near TARGET_PIECES, between the two limits. */
 export function pieceLengthFor(totalBytes: number): number {
   let length = MIN_PIECE_LENGTH;
-  while (length < MAX_PIECE_LENGTH && totalBytes / length > TARGET_PIECES) length *= 2;
+  while (length < USUAL_MAX_PIECE_LENGTH && totalBytes / length > TARGET_PIECES) length *= 2;
+  while (length < MAX_PIECE_LENGTH && totalBytes / length > MANY_PIECES) length *= 2;
   return length;
 }
 

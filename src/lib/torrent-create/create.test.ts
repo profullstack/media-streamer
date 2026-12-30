@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { readTorrent, torrentSizeBytes } from '@/lib/seedbox/torrent-file';
 import { bencode } from './bencode';
-import { createTorrent, pieceLengthFor, toBase64, TorrentCreateError, MIN_PIECE_LENGTH, MAX_PIECE_LENGTH } from './create';
+import { createTorrent, pieceLengthFor, toBase64, TorrentCreateError, MIN_PIECE_LENGTH, MAX_PIECE_LENGTH, MAX_CREATED_TORRENT_BYTES } from './create';
 import { matchFiles, sourcesFrom, type Picked } from './select';
 
 const sha1 = (data: Buffer): Buffer => createHash('sha1').update(data).digest();
@@ -34,7 +34,9 @@ describe('pieceLengthFor', () => {
   it('stays between the limits and grows with the size', () => {
     expect(pieceLengthFor(1)).toBe(MIN_PIECE_LENGTH);
     expect(pieceLengthFor(700 * 1024 ** 2)).toBe(512 * 1024);
-    expect(pieceLengthFor(100 * 1024 ** 3)).toBe(MAX_PIECE_LENGTH);
+    expect(pieceLengthFor(100 * 1024 ** 3)).toBe(16 * 1024 * 1024);
+    // 500 GB: 20 bytes a piece has to leave the .torrent well under what a seedbox accepts.
+    expect((500 * 1024 ** 3 * 20) / pieceLengthFor(500 * 1024 ** 3)).toBeLessThan(MAX_CREATED_TORRENT_BYTES / 2);
     expect(pieceLengthFor(10 * 1024 ** 4)).toBe(MAX_PIECE_LENGTH);
   });
 });
