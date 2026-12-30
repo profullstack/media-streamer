@@ -248,6 +248,29 @@ export function createHouseSeeder(deps: HouseDeps) {
     return order.find((host) => host.id > last) ?? order[0] ?? null;
   }
 
+  /**
+   * The live hosts with room for a NEW copy of this size. A host's `free_gb`
+   * is what its operator says may still be filled (decimal GB); what the house
+   * already keeps there comes off it, at the size measured, or at the size the
+   * offer declared while the copy is still arriving. A host whose row states
+   * nothing is not judged. Without this a request at the house maximum could
+   * be handed, by turn, to a box with a tenth of that left.
+   */
+  async function withRoom(live: RentalHost[], sizeBytes: number): Promise<RentalHost[]> {
+    if (live.every((host) => host.freeGb === null)) return live;
+    const used = new Map<string, number>();
+    const counted = new Set<string>();
+    // A table that cannot be read must not stop a lease from being placed.
+    for (const row of await repo.listHeld().catch(() => [])) {
+      const copy = `${row.hostId}:${row.infohash}`;
+      if (counted.has(copy)) continue; // two leases on one copy share its bytes
+      counted.add(copy);
+      const bytes = row.measuredBytes ?? (await hub.getOffer(row.offerId).catch(() => null))?.sizeBytes ?? 0;
+      used.set(row.hostId, (used.get(row.hostId) ?? 0) + bytes);
+    }
+    return live.filter((host) => host.freeGb === null || host.freeGb * 1e9 - (used.get(host.id) ?? 0) >= sizeBytes);
+  }
+
   /** The house party, registered as a bit with somewhere to be paid, on first use. */
   async function ensureParty(key: string): Promise<void> {
     const party = await hub.getParty(key);
@@ -264,14 +287,15 @@ export function createHouseSeeder(deps: HouseDeps) {
   /**
    * Where a torrent goes: the live host that already holds it for a lease, else
    * the one its requester uploaded the files to, else the one that holds it for
-   * a renter, else the live host whose turn it is.
+   * a renter, else the live host with room for it whose turn it is. Null when
+   * no live host holds it and none has the room.
    *
    * The upload comes before the turn for the reason it exists: a torrent a
    * member made from their own files has no swarm, so the only copy in the
    * world besides theirs is on the box they sent it to. Placed anywhere else,
    * the lease would wait out its fetch grace at zero percent and fail.
    */
-  async function chooseHost(infohash: string, live: RentalHost[]): Promise<RentalHost | null> {
+  async function chooseHost(infohash: string, live: RentalHost[], sizeBytes: number): Promise<RentalHost | null> {
     const byId = (id: string): RentalHost | undefined => live.find((host) => host.id === id);
     for (const row of await repo.listHeldByInfohash(infohash)) {
       const host = byId(row.hostId);
@@ -285,7 +309,7 @@ export function createHouseSeeder(deps: HouseDeps) {
       const host = rented.status === 'conflict' ? undefined : byId(rented.hostId);
       if (host) return host;
     }
-    return nextInTurn(live);
+    return nextInTurn(await withRoom(live, sizeBytes));
   }
 
   /** Everybody else who needs this torrent kept on this host. */
@@ -303,7 +327,7 @@ export function createHouseSeeder(deps: HouseDeps) {
     const infohash = attestation?.subject.infohashV1;
     if (!offer || !infohash) return;
 
-    const host = await chooseHost(infohash, live);
+    const host = await chooseHost(infohash, live, offer.sizeBytes);
     const client = host ? deps.torlink(host) : null;
     if (!host || !client) {
       summary.unplaced += 1;
@@ -633,6 +657,12 @@ export function createHouseSeeder(deps: HouseDeps) {
         }
         // A lease the house cannot place would only collect failures.
         if (live.length === 0) continue;
+        // Nor one no live host has the room for: it stays on the market for a seeder that has.
+        const infohash = row.subject.infohashV1;
+        if (!infohash || !(await chooseHost(infohash, live, row.offer.sizeBytes))) {
+          summary.leftForOthers += 1;
+          continue;
+        }
         await guard(`offer ${row.offer.id}`, async () => {
           const sig = signRecord(hub.leaseRequestRecord(row.offer.id, key), privateKey).sig;
           await hub.takeLease({ offerId: row.offer.id, seederKey: key, sig });

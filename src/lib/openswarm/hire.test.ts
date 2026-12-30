@@ -191,7 +191,10 @@ describe('the quote', () => {
       takes: false,
       reason: 'Our seedboxes only take requests under an open licence or in the public domain.',
     });
-    expect(quoteHire(readHireRequest({ ...base, sizeBytes: 101 * GIB }), env).house.reason).toBe('Our seedboxes take requests up to 100 GiB.');
+    // 500 by default, said in the units the form shows the size in.
+    expect(quoteHire(readHireRequest({ ...base, sizeBytes: 104 * GIB }), env).house).toEqual({ takes: true, reason: null });
+    expect(quoteHire(readHireRequest({ ...base, sizeBytes: 500 * GIB }), env).house.takes).toBe(true);
+    expect(quoteHire(readHireRequest({ ...base, sizeBytes: 501 * GIB }), env).house.reason).toBe('Our seedboxes take requests up to 500 GB.');
   });
 
   it('never charges less than the total', () => {
