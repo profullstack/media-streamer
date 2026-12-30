@@ -16,6 +16,7 @@ import { ImageGalleryModal, MediaPlayerModal, PlaylistPlayerModal, SeedboxPlayer
 import { CommentsSection, TorrentVoting } from '@/components/comments';
 import { SeedboxSendButton } from '@/components/torrents';
 import { CopyMagnetButton } from '@/components/torrents/copy-magnet-button';
+import { PeersModal } from '@/components/torrents/peers-modal';
 import { ShareLinkButton } from '@/components/torrents/share-link-button';
 import { BroadcastWithNixampButton } from '@/components/nixamp/broadcast-button';
 import {
@@ -153,6 +154,8 @@ export default function TorrentDetailClient({ initialTorrent, initialFiles, torr
 
   const [torrent, setTorrent] = useState<Torrent | null>(initialTorrent);
   const [files, setFiles] = useState<TorrentFile[]>(initialFiles);
+  /** Which peers to list, when the list is open. */
+  const [peersOpen, setPeersOpen] = useState<'seeder' | 'leecher' | null>(null);
   const [filteredFiles, setFilteredFiles] = useState<TorrentFile[]>(initialFiles);
   const [folders, setFolders] = useState<FolderMetadata[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -834,15 +837,27 @@ export default function TorrentDetailClient({ initialTorrent, initialFiles, torr
             </div>
             <div>
               <p className="text-sm text-text-muted">Seeders</p>
-              <p className="text-lg font-medium text-green-500">
+              <button
+                type="button"
+                onClick={() => setPeersOpen('seeder')}
+                title="See each peer"
+                aria-label={`Seeders: ${torrent.seeders ?? 'unknown'}. See each peer`}
+                className="text-lg font-medium text-green-500 underline decoration-dotted underline-offset-4 hover:decoration-solid"
+              >
                 {torrent.seeders !== null ? torrent.seeders : '—'}
-              </p>
+              </button>
             </div>
             <div>
               <p className="text-sm text-text-muted">Leechers</p>
-              <p className="text-lg font-medium text-orange-500">
+              <button
+                type="button"
+                onClick={() => setPeersOpen('leecher')}
+                title="See each peer"
+                aria-label={`Leechers: ${torrent.leechers ?? 'unknown'}. See each peer`}
+                className="text-lg font-medium text-orange-500 underline decoration-dotted underline-offset-4 hover:decoration-solid"
+              >
                 {torrent.leechers !== null ? torrent.leechers : '—'}
-              </p>
+              </button>
             </div>
             <div>
               <p className="text-sm text-text-muted">Health</p>
@@ -1200,6 +1215,8 @@ export default function TorrentDetailClient({ initialTorrent, initialFiles, torr
           artist={playlistFolderMetadata?.artist ?? extractArtistFromTorrentName(torrent.name)}
           playFromSeedbox={playFromSeedbox ? seedboxFilesEnabled : false}
         /> : null}
+
+      {peersOpen && torrent ? <PeersModal torrentId={torrent.id} role={peersOpen} onClose={() => setPeersOpen(null)} /> : null}
 
       <SeedboxPlayerModal
         isOpen={isSeedboxPlayerOpen}

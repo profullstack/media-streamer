@@ -33,7 +33,8 @@ export function isPublicAddress(address: string): boolean {
   return false;
 }
 
-const lookup: NonNullable<RequestOptions['lookup']> = (hostname, options, callback) => {
+/** A connection's own name lookup, refusing any name that points inside a private network. */
+export const publicLookup: NonNullable<RequestOptions['lookup']> = (hostname, options, callback) => {
   dnsLookup(hostname, { ...options, all: true }, (error, found) => {
     if (error) return callback(error, '', 0);
     const all = found as unknown as LookupAddress[];
@@ -65,7 +66,7 @@ export async function fetchFile(link: string, to: string, maxBytes: number, time
   for (let hop = 0; hop < 5; hop += 1) {
     const target = url;
     const answer = await new Promise<{ next: string } | { bytes: number }>((resolve, reject) => {
-      const req = request(target, { lookup, signal, headers: { 'user-agent': 'BitTorrented/1.0', accept: '*/*' } }, (res) => {
+      const req = request(target, { lookup: publicLookup, signal, headers: { 'user-agent': 'BitTorrented/1.0', accept: '*/*' } }, (res) => {
         const status = res.statusCode ?? 0;
         if (status >= 300 && status < 400 && res.headers.location) {
           res.resume();
