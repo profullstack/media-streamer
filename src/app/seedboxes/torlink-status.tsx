@@ -11,6 +11,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { HashAndMagnet } from '@/components/torrents/hash-and-magnet';
 import { cn } from '@/lib/utils';
 import { DownloadIcon, LoadingSpinner, RefreshIcon, UsersIcon } from '@/components/ui/icons';
 import { KEY_VAULT_HREF } from '@/components/vault-text';
@@ -224,6 +225,7 @@ function TorrentRow({
         </span>
         <StatusBadge status={t.status} />
       </div>
+      <HashAndMagnet infohash={t.id} name={t.name} />
       <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-bg-tertiary">
         <div
           className={cn('h-full rounded-full transition-[width] duration-500', barColor)}
