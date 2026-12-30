@@ -14,7 +14,11 @@ vi.mock('next/navigation', () => ({
 }));
 
 vi.mock('./ProfileSelector', () => ({
-  ProfileSelector: () => <div data-testid="profile-selector">Profile Selector</div>,
+  ProfileSelector: ({ onProfileSelect }: { onProfileSelect: (id: string) => Promise<void> }) => (
+    <button data-testid="profile-selector" onClick={() => void onProfileSelect('p1')}>
+      Profile Selector
+    </button>
+  ),
 }));
 
 const mockUseAuth = vi.mocked(useAuth);
@@ -116,5 +120,24 @@ describe('ProfileSelectorPage: leaving after a profile is chosen', () => {
 
     expect(mockPush).not.toHaveBeenCalledWith('/');
     expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('after a pick, loads the destination once, also when switching profiles', async () => {
+    const selectProfile = vi.fn().mockResolvedValue(undefined);
+    mockUseAuth.mockReturnValue({ ...mockUseAuth(), needsProfileSelection: true, selectProfile });
+    for (const [params, target] of [
+      [{ redirect: '/seedboxes' }, '/seedboxes'],
+      [{ switch: '1' }, '/'],
+    ] as [Record<string, string>, string][]) {
+      assign.mockClear();
+      mockUseSearchParams.mockReturnValue({ get: vi.fn((key: string) => params[key] ?? null) } as any);
+      const view = render(<ProfileSelectorPage />);
+      (await screen.findByTestId('profile-selector')).click();
+      await waitFor(() => expect(assign).toHaveBeenCalledWith(target));
+      expect(selectProfile).toHaveBeenCalledWith('p1');
+      expect(assign).toHaveBeenCalledTimes(1);
+      expect(mockPush).not.toHaveBeenCalled();
+      view.unmount();
+    }
   });
 });

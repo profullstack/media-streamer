@@ -32,7 +32,8 @@ export function MainLayout({ children, className }: MainLayoutProps): React.Reac
   // Redirect to profile selector when user has multiple profiles and none selected
   useEffect(() => {
     if (!isLoading && needsProfileSelection && pathname !== '/select-profile') {
-      router.push('/select-profile');
+      // Say where they were, so picking a profile brings them back here.
+      router.push(`/select-profile?redirect=${encodeURIComponent(pathname || '/')}`);
     }
   }, [isLoading, needsProfileSelection, pathname, router]);
 

@@ -8,7 +8,6 @@
 'use client';
 
 import React, { useState, useCallback } from 'react';
-import { useRouter } from 'next/navigation';
 import { ProfileAvatar } from './ProfileAvatar';
 import { AddProfileButton } from './AddProfileButton';
 import { CreateProfileDialog } from './CreateProfileDialog';
@@ -30,7 +29,6 @@ export function ProfileSelector({
   onProfilesChange,
   className,
 }: ProfileSelectorProps): React.ReactElement {
-  const router = useRouter();
   const [isSelectingProfile, setIsSelectingProfile] = useState(false);
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   // Device-local default profile (stored in localStorage)
@@ -47,17 +45,16 @@ export function ProfileSelector({
 
       try {
         setIsSelectingProfile(true);
+        // The page that renders this decides where to go next (ProfileSelectorPage).
+        // A router.push here raced its full page load and could win.
         await onProfileSelect(profileId);
-        
-        // Redirect to main app after successful selection
-        router.push('/');
       } catch (error) {
         console.error('Failed to select profile:', error);
       } finally {
         setIsSelectingProfile(false);
       }
     },
-    [onProfileSelect, router, isSelectingProfile]
+    [onProfileSelect, isSelectingProfile]
   );
 
   const handleSetDefault = useCallback((profileId: string) => {
