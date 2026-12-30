@@ -109,8 +109,9 @@ export default async function SwarmMarketPage(): Promise<React.ReactElement> {
 
         <div className="rounded-lg border border-border-subtle bg-bg-secondary p-4 text-sm text-text-secondary">
           <p>
-            Both sides earn. Rent out disk you already have, or pay to keep something online. The hub takes 1
-            percent of what crosses it, charged to whoever is paying and never taken out of a seeder&apos;s floor.
+            Both sides earn. Rent out disk you already have, or pay to keep something online. Keeping a
+            torrent seeded is $1 a month for anything up to 100 GB, and $0.01 per GB a month above that. Of every $1
+            paid, 80 cents is the seeder&apos;s and we keep 20.
             It carries every lane: {describeLane('h2h')}, {describeLane('h2b')}, {describeLane('b2h')} and{' '}
             {describeLane('b2b')}.
           </p>

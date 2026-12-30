@@ -78,7 +78,7 @@ describe('/api/openswarm/hire', () => {
     const res = await post({ ...body, quoteOnly: true });
     expect(res.status).toBe(200);
     const json = await res.json();
-    expect(json.quote).toMatchObject({ totalUsd: '1.010000', chargeUsd: 1.01, house: { takes: true } });
+    expect(json.quote).toMatchObject({ totalUsd: '1.000000', chargeUsd: 1, house: { takes: true } });
     expect(json.consent).toContain('I accept takedown');
     expect(db.tables.size).toBe(0);
   });
@@ -131,7 +131,7 @@ describe('/api/openswarm/hire', () => {
     expect(posted.paymentUrl).toBe('https://coinpayportal.com/pay/pay-1');
 
     const mine = await (await GET()).json();
-    expect(mine.requests).toMatchObject([{ offerId: posted.offerId, state: 'unpaid', chargeUsd: 1.01 }]);
+    expect(mine.requests).toMatchObject([{ offerId: posted.offerId, state: 'unpaid', chargeUsd: 1 }]);
     expect(mine.claimHours).toBe(24);
     expect(mine.bases.map((choice: { basis: string; postable: boolean; houseTakes: boolean }) => [choice.basis, choice.postable, choice.houseTakes])).toEqual([
       ['own', true, false],
@@ -145,7 +145,7 @@ describe('/api/openswarm/hire', () => {
     unlockStore().lock(ALICE);
     const paid = await checkout(posted.offerId);
     expect(paid.status).toBe(200);
-    expect(await paid.json()).toMatchObject({ offerId: posted.offerId, amountUsd: 1.01 });
+    expect(await paid.json()).toMatchObject({ offerId: posted.offerId, amountUsd: 1 });
 
     // Somebody else's offer answers exactly like a missing one, key or no key.
     state.user = { id: BOB };

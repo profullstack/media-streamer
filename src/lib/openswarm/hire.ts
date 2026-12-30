@@ -36,8 +36,7 @@ import { getCoinPayPortalClient } from '@/lib/coinpayportal/client';
 import type { CryptoBlockchain } from '@/lib/coinpayportal/types';
 import { requesterKeyFor, requesterPublicKey, type RequesterKey } from './account-key';
 import { hirePriceFor, houseMaxBytes, housePolicy } from './house/policy';
-import { totalWithFee } from './lanes';
-import { OPENSWARM_VERSION, sha256Hex, toMicros } from './records';
+import { OPENSWARM_VERSION, fromMicros, sha256Hex, toMicros } from './records';
 import {
   CLAIM_WINDOW_HOURS,
   claimHoursFor,
@@ -168,6 +167,11 @@ const LOW_FEE: CryptoBlockchain[] = ['SOL', 'USDC_SOL', 'POL', 'USDC_POL'];
 /** The total in whole cents, rounded up: never less than the quote, at most a cent more. */
 export function chargeUsd(totalUsd: string): number {
   return Number((toMicros(totalUsd) + 9_999n) / 10_000n) / 100;
+}
+
+/** What an offer was quoted at: its own stored fee, so a later change of the hub's cut never reprices it. */
+function offerTotalUsd(offer: { budgetUsd: string; feeUsd: string }): string {
+  return fromMicros(toMicros(offer.budgetUsd) + toMicros(offer.feeUsd));
 }
 
 function text(value: unknown): string {
@@ -362,7 +366,7 @@ export async function checkoutOffer(
   const attestation = await getAttestation(offer.attestationId);
   if (!attestation || attestation.status === 'voided') throw new HubError('that attestation was voided', 409);
 
-  const totalUsd = totalWithFee(offer.budgetUsd);
+  const totalUsd = offerTotalUsd(offer);
   const amountUsd = chargeUsd(totalUsd);
   const blockchain =
     typeof options.blockchain === 'string' && (LOW_FEE as string[]).includes(options.blockchain)
@@ -422,7 +426,7 @@ export async function handleOfferWebhook(payload: {
       if (offer.status !== 'unpaid') return { handled: true, action: 'already_paid', grantId: offer.id };
       const bound = (await offerPaymentId(offer.id)) === payload.paymentId;
       const paid = Number(payload.amountUsd);
-      const enough = Number.isFinite(paid) && paid + 0.005 >= chargeUsd(totalWithFee(offer.budgetUsd));
+      const enough = Number.isFinite(paid) && paid + 0.005 >= chargeUsd(offerTotalUsd(offer));
       if (!bound && !enough) {
         console.error('[openswarm] a payment names an offer it does not cover', offer.id);
         return { handled: false, action: 'payment_does_not_cover_offer', grantId: offer.id };
@@ -605,7 +609,7 @@ export async function listMyRequests(accountId: string, deps: HireDeps = {}): Pr
     ...requestState(entry, now),
     claimWindowEndsAt: entry.attestation.claimWindowEndsAt,
     expiresAt: entry.offer.expiresAt,
-    chargeUsd: chargeUsd(totalWithFee(entry.offer.budgetUsd)),
+    chargeUsd: chargeUsd(offerTotalUsd(entry.offer)),
   }));
   return { publicKey, requests };
 }
