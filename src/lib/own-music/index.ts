@@ -81,7 +81,13 @@ export function byArtist(torrents: MusicTorrent[]): MusicArtist[] {
   for (const torrent of torrents) {
     let entry = artists.get(torrent.artist);
     if (!entry) {
-      entry = { artist: torrent.artist, genre: null, songs: 0, albums: [], discography: null };
+      entry = {
+        artist: torrent.artist,
+        genre: null,
+        songs: 0,
+        albums: [],
+        discography: null,
+      };
       artists.set(torrent.artist, entry);
     }
     entry.genre ??= torrent.genre;

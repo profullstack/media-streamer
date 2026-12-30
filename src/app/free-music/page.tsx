@@ -8,12 +8,16 @@ import Link from 'next/link';
 import { MainLayout } from '@/components/layout';
 import { CopyMagnetButton } from '@/components/torrents/copy-magnet-button';
 import { formatBytes } from '@/lib/openswarm/stats';
+import { MUSIC_LICENSE } from '@/lib/own-music/license';
 import { ARTISTS_PER_PAGE, byArtist, listMusic, musicTotals, searchArtists, type MusicTorrent } from '@/lib/own-music';
+import { seedSettings } from '@/lib/own-music/seeders';
+import { paying } from '@/lib/own-music/seeders/rules';
 
 export const dynamic = 'force-dynamic';
 
 const TITLE = 'Free music torrents | BitTorrented';
-const DESCRIPTION = 'Albums and discographies from our own AI-made bands, free to download and share over BitTorrent. We own the copyright.';
+const DESCRIPTION =
+  'Albums and discographies from our own AI-made bands, free to download and share over BitTorrent. We own the copyright.';
 
 export const metadata: Metadata = {
   title: TITLE,
@@ -64,6 +68,7 @@ export default async function FreeMusicPage({
   } catch {
     failed = true;
   }
+  const pays = await seedSettings().then(paying, () => false);
   const totals = musicTotals(torrents);
   const found = searchArtists(byArtist(torrents), search);
   const pages = Math.max(1, Math.ceil(found.length / ARTISTS_PER_PAGE));
@@ -97,6 +102,15 @@ export default async function FreeMusicPage({
             {totals.bytes ? ` (all the albums are ${formatBytes(totals.bytes)})` : ''}.
           </p>
         </header>
+
+        <p>
+          <Link
+            href="/free-music/seed"
+            className="inline-block rounded-lg border border-accent-primary px-4 py-2 font-medium text-accent-primary hover:bg-accent-primary/10"
+          >
+            {pays ? 'Get paid to seed these' : 'Help seed these'}
+          </Link>
+        </p>
 
         <form action="/free-music" className="flex gap-2" role="search">
           <input
@@ -160,6 +174,16 @@ export default async function FreeMusicPage({
             )}
           </nav>
         ) : null}
+
+        <section id="license" className="text-sm text-text-muted">
+          <h2 className="mb-1 font-semibold text-text-secondary">License</h2>
+          <p>
+            {MUSIC_LICENSE.text}{' '}
+            <a href={MUSIC_LICENSE.commercialUrl} className="text-accent-primary hover:underline">
+              License a song for a project
+            </a>
+          </p>
+        </section>
       </div>
     </MainLayout>
   );

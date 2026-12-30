@@ -95,6 +95,8 @@ const INVITE_ONLY_OPEN = [
   // list is its own table of works we own, never the index.
   '/free-music',
   '/api/public/free-music',
+  // Signing up to seed it: no account, the token in the path is the key (src/lib/own-music/seeders).
+  '/api/public/music-seeders',
   // Our own seedbox capacity and its per-GB price, shown on /features (src/lib/seedbox/rental).
   '/api/public/seedbox-hosts',
   // Whether signups are open (src/lib/open-signups.ts): /invite-only and /signup ask it.
