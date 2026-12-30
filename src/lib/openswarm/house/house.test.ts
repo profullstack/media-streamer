@@ -461,6 +461,56 @@ describe('choosing a host', () => {
     expect(await hostOf('6')).toBe('host-alpha');
   });
 
+  it('only gives a new torrent to a host with the room for it, and takes no lease when none has', async () => {
+    vi.stubEnv('OPENSWARM_OPEN_CLAIM_HOURS', '');
+    const w = world();
+    // alpha's row says 10 GB may still be filled, beta's 700: 300 GiB (322 GB) fits beta twice.
+    w.pool.hosts = w.pool.hosts.map((host) => ({ ...host, freeGb: host.id === 'host-alpha' ? 10 : 700 }));
+    let hour = 0;
+    const post = async (letter: string, sizeBytes: number) => {
+      const hash = letter.repeat(40);
+      const offerId = await request(w, { sizeBytes, magnet: `magnet:?xt=urn:btih:${hash}&dn=${letter}&tr=udp%3A%2F%2Ftracker.test%3A1337` });
+      await w.pay(offerId);
+      at((hour += 1));
+      const summary = await w.seeder.tick();
+      return { summary, host: w.db.rows('openswarm_house_leases').find((row) => row.infohash === hash)?.host_id };
+    };
+
+    // Nothing placed yet, so it is alpha's turn, and alpha has no room for it.
+    expect((await post('1', 300 * GIB)).host).toBe('host-beta');
+    // alpha's turn again, still no room; beta has 378 GB left, the copy still arriving counted at its declared size.
+    expect((await post('2', 300 * GIB)).host).toBe('host-beta');
+    // A third would need 322 GB of beta's last 56. Nobody takes the lease: it stays on the market.
+    const third = await post('3', 300 * GIB);
+    expect(third.host).toBeUndefined();
+    expect(third.summary).toMatchObject({ leasesTaken: 0, placed: 0, leftForOthers: 1 });
+    expect(await w.leases()).toHaveLength(2);
+    // A small one still fits alpha, and it is alpha's turn.
+    expect((await post('4', 2 * GIB)).host).toBe('host-alpha');
+  });
+
+  it('does not judge a host whose row states no free space', async () => {
+    vi.stubEnv('OPENSWARM_OPEN_CLAIM_HOURS', '');
+    const w = world();
+    w.pool.hosts = w.pool.hosts.map((host) => ({ ...host, freeGb: null }));
+    const offerId = await request(w, { sizeBytes: 400 * GIB });
+    await w.pay(offerId);
+    at(1);
+    expect(await w.seeder.tick()).toMatchObject({ leasesTaken: 1, placed: 1 });
+  });
+
+  it('takes a request at the default maximum of 500, and leaves one over it', async () => {
+    vi.stubEnv('OPENSWARM_OPEN_CLAIM_HOURS', '');
+    const w = world();
+    w.pool.hosts = w.pool.hosts.map((host) => ({ ...host, freeGb: 3000 }));
+    await w.pay(await request(w, { sizeBytes: 500 * GIB }));
+    at(1);
+    expect(await w.seeder.tick()).toMatchObject({ leasesTaken: 1, placed: 1, leftForOthers: 0 });
+    await w.pay(await request(w, { sizeBytes: 501 * GIB, magnet: `magnet:?xt=urn:btih:${OTHER_HASH}&dn=big&tr=udp%3A%2F%2Ftracker.test%3A1337` }));
+    at(2);
+    expect(await w.seeder.tick()).toMatchObject({ leasesTaken: 0, leftForOthers: 1 });
+  });
+
   it('gives two new torrents taken in one pass to two different hosts', async () => {
     const w = world();
     for (const letter of ['1', '2']) {

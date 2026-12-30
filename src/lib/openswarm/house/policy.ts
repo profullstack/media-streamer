@@ -47,14 +47,19 @@ export function houseBases(env: EnvReader = processEnv): Basis[] {
   return BASES.filter((basis) => named.includes(basis));
 }
 
+/** What one request may be at most, unless OPENSWARM_HOUSE_MAX_GIB says otherwise. */
+export const DEFAULT_HOUSE_MAX_GIB = 500;
+
 /**
  * The largest request the house takes, in bytes. `OPENSWARM_HOUSE_MAX_GIB`,
- * default 100 GiB. The pool is the same disks our renters pay for, so one
- * request must not be able to fill a host.
+ * default 500 (the site shows sizes in these units and calls them GB). The
+ * pool is the same disks our renters pay for, so one request must not be able
+ * to fill a host: this is the ceiling for any host, and the seeder only places
+ * a new torrent on a host whose row says it has that much room (hasRoom).
  */
 export function houseMaxBytes(env: EnvReader = processEnv): number {
   const gib = Number(env('OPENSWARM_HOUSE_MAX_GIB'));
-  return (Number.isFinite(gib) && gib > 0 ? gib : 100) * 1024 ** 3;
+  return (Number.isFinite(gib) && gib > 0 ? gib : DEFAULT_HOUSE_MAX_GIB) * 1024 ** 3;
 }
 
 export type PolicyVerdict = { ok: true } | { ok: false; reason: string };

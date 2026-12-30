@@ -315,7 +315,8 @@ export function quoteHire(request: HireRequest, env: EnvReader = processEnv): Hi
       reason: verdict.ok
         ? null
         : request.sizeBytes > houseMaxBytes(env)
-          ? `Our seedboxes take requests up to ${Math.round(houseMaxBytes(env) / 1024 ** 3)} GiB.`
+          ? // In the units the form shows the size in (it calls them GB), so the two numbers compare.
+            `Our seedboxes take requests up to ${Math.round(houseMaxBytes(env) / 1024 ** 3)} GB.`
           : 'Our seedboxes only take requests under an open licence or in the public domain.',
     },
   };
