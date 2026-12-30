@@ -11,6 +11,7 @@
 
 import type { CryptoBlockchain } from '@/lib/coinpayportal/types';
 import { getCoinPayPortalClient } from '@/lib/coinpayportal/client';
+import { pickPayoutBlockchain } from '@/lib/coinpayportal/payout-chain';
 import { emitWebhook } from '@/lib/webhooks/hub';
 import {
   isValidMagnet,
@@ -254,7 +255,7 @@ export async function createCheckout(
   // wallet's chain) so they're paid directly — CoinPay keeps its ~1% fee. With
   // no payout wallet, funds go to the platform's business wallet.
   const blockchain = share.payoutWalletAddress
-    ? pickBlockchain(share.payoutBlockchain ?? undefined)
+    ? pickPayoutBlockchain(share.payoutBlockchain, DEFAULT_BLOCKCHAIN)
     : pickBlockchain(opts.blockchain);
   const token = generateGrantToken();
   const grant = await repo.insertPendingGrant({

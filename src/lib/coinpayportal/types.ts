@@ -4,7 +4,7 @@
  * Type definitions for CoinPayPortal API integration
  */
 
-export type CryptoBlockchain = 'BTC' | 'ETH' | 'POL' | 'SOL' | 'USDC_ETH' | 'USDC_POL' | 'USDC_SOL';
+export type CryptoBlockchain = 'BTC' | 'ETH' | 'POL' | 'SOL' | 'USDC_ETH' | 'USDC_POL' | 'USDC_SOL' | 'NANO';
 
 export interface CoinPayPortalConfig {
   apiKey: string;

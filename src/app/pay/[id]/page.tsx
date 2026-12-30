@@ -25,6 +25,7 @@ const cryptoInfo: Record<string, { name: string; symbol: string }> = {
   USDC_ETH: { name: 'USDC (Ethereum)', symbol: '$' },
   USDC_POL: { name: 'USDC (Polygon)', symbol: '$' },
   USDC_SOL: { name: 'USDC (Solana)', symbol: '$' },
+  NANO: { name: 'Nano', symbol: 'XNO' },
 };
 
 interface PaymentStatus {

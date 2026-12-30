@@ -22,6 +22,7 @@
 
 import type { CryptoBlockchain } from '@/lib/coinpayportal/types';
 import { getCoinPayPortalClient } from '@/lib/coinpayportal/client';
+import { pickPayoutBlockchain } from '@/lib/coinpayportal/payout-chain';
 import { parseM3U, type Channel } from '@/lib/iptv';
 import { getIptvCacheReader } from '@/lib/iptv/cache-reader';
 import {
@@ -278,7 +279,7 @@ export async function createCheckout(
   }
 
   const blockchain = share.payoutWalletAddress
-    ? pickBlockchain(share.payoutBlockchain ?? undefined)
+    ? pickPayoutBlockchain(share.payoutBlockchain, DEFAULT_BLOCKCHAIN)
     : pickBlockchain(opts.blockchain);
 
   const token = generateGrantToken();
