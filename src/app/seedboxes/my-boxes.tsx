@@ -14,6 +14,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { HashAndMagnet } from '@/components/torrents/hash-and-magnet';
 import { VaultText } from '@/components/vault-text';
 
 interface Torrent {
@@ -115,6 +116,7 @@ export function MyBoxes(): React.ReactElement | null {
                         {torrent.complete ? torrent.status : `${Math.round(torrent.progress)} percent`}, {torrent.peers}{' '}
                         {torrent.peers === 1 ? 'peer' : 'peers'}
                         {torrent.complete && torrent.noTimeLimit ? ', no time limit' : ''}
+                        <HashAndMagnet infohash={torrent.infohash} name={torrent.name} />
                       </li>
                     ))}
                   </ul>
