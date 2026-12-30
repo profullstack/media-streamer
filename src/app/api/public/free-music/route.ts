@@ -5,6 +5,8 @@
  * `&kind=discography` one copy of everything.
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { seedSettings } from '@/lib/own-music/seeders';
+import { paying } from '@/lib/own-music/seeders/rules';
 import { MUSIC_LICENSE } from '@/lib/own-music/license';
 import { byArtist, listMusic, musicTotals } from '@/lib/own-music';
 
@@ -33,6 +35,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         license: MUSIC_LICENSE.id,
         licenseUrl: MUSIC_LICENSE.url,
         commercialLicenseUrl: MUSIC_LICENSE.commercialUrl,
+        paidSeeding: { open: await seedSettings().then(paying, () => false), url: '/free-music/seed' },
         totals: musicTotals(torrents),
         torrents,
       },

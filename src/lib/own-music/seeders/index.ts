@@ -59,6 +59,7 @@ export async function seedSettings(): Promise<SeedSettings> {
     monthlyCapUsd: Number(row.monthly_cap_usd),
     minPayoutUsd: Number(row.min_payout_usd),
     maxSeeders: Number(row.max_seeders),
+    payoutsOn: row.payouts_on === true,
     passOffer: row.pass_offer === true,
     ownIps: (row.own_ips as string[]) ?? [],
   };

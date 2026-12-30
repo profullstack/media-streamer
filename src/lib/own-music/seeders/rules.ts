@@ -14,13 +14,15 @@ export interface SeedSettings {
   monthlyCapUsd: number;
   minPayoutUsd: number;
   maxSeeders: number;
+  payoutsOn: boolean;
   /** A year of everything earns a free catalogue pass (yearProgress). */
   passOffer: boolean;
   ownIps: string[];
 }
 
-/** Money can be earned now. */
-export const paying = (settings: SeedSettings): boolean => settings.open && settings.monthlyCapUsd > 0 && settings.catalogueUsd > 0;
+/** Money can be earned now, and what is earned can be paid out. Nothing may say "paid" before both. */
+export const paying = (settings: SeedSettings): boolean =>
+  settings.open && settings.payoutsOn && settings.monthlyCapUsd > 0 && settings.catalogueUsd > 0;
 
 /**
  * The month's budget is one pool for everybody. While few seed, each gets the
