@@ -193,6 +193,7 @@ export function HireSeeder(): React.ReactElement {
   const [license, setLicense] = useState('');
   const [days, setDays] = useState('30');
   const [agree, setAgree] = useState(false);
+  const [needsAgree, setNeedsAgree] = useState(false);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -214,6 +215,7 @@ export function HireSeeder(): React.ReactElement {
   const edited = useCallback(() => {
     setQuote(null);
     setAgree(false);
+    setNeedsAgree(false);
   }, []);
 
   const request = useCallback(async (): Promise<Record<string, unknown>> => {
@@ -323,8 +325,13 @@ export function HireSeeder(): React.ReactElement {
       }
     });
 
-  const submit = () =>
-    run('submit', async () => {
+  const submit = () => {
+    // Nothing is signed without the box ticked: say so, rather than a dead button.
+    if (!agree) {
+      setNeedsAgree(true);
+      return;
+    }
+    return run('submit', async () => {
       const body = await json<{ offerId: string; paymentUrl: string | null; paymentError: string | null }>(
         await post({ ...(await request()), consent: agree })
       );
@@ -339,6 +346,7 @@ export function HireSeeder(): React.ReactElement {
       if (!body.paymentUrl) return `Your request is saved, but the payment page could not be opened (${body.paymentError ?? 'try again'}). Pay for it from the list below.`;
       goToPayment(body.paymentUrl);
     });
+  };
 
   const pay = (offerId: string) =>
     run(`pay-${offerId}`, async () => {
@@ -742,9 +750,18 @@ export function HireSeeder(): React.ReactElement {
           <p className="mt-2 text-xs text-text-muted">
             The tracker addresses in the torrent are published with the request, so a seeder can find the swarm.
           </p>
-          <button type="button" className={`${primary} mt-3`} disabled={!agree || busy !== null || !quote.house.takes} onClick={submit}>
+          <button type="button" className={`${primary} mt-3`} disabled={busy !== null || !quote.house.takes} onClick={submit}>
             {busy === 'submit' ? 'Signing…' : 'Sign and go to payment'}
           </button>
+          {/* A grey button must say why, right where it is: the reason above scrolls out of sight. */}
+          {quote.house.takes ? null : (
+            <p className="mt-2 text-sm text-status-warning">You cannot pay for this one: {quote.house.reason}</p>
+          )}
+          {needsAgree && !agree ? (
+            <p role="alert" className="mt-2 text-sm text-status-error">
+              Tick the box above to agree first, then press the button again.
+            </p>
+          ) : null}
         </div>
       ) : null}
 

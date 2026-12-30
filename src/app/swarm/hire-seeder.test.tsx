@@ -107,13 +107,25 @@ describe('the hire a seeder form', () => {
     expect(asked?.body.consent).toBeUndefined();
 
     const sign = screen.getByRole('button', { name: 'Sign and go to payment' });
-    expect(sign).toBeDisabled();
+    const before = calls.length;
+    fireEvent.click(sign);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Tick the box above');
+    expect(calls).toHaveLength(before);
     fireEvent.click(screen.getByRole('checkbox'));
-    expect(sign).toBeEnabled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
     // Changing anything withdraws the quote and the agreement with it.
     fireEvent.change(screen.getByLabelText(/Days to keep it/), { target: { value: '60' } });
     expect(screen.queryByRole('button', { name: 'Sign and go to payment' })).not.toBeInTheDocument();
+  });
+
+  it('says next to the button why a request our seedboxes will not take cannot be paid for', async () => {
+    await fill();
+    const reason = 'Our seedboxes only take requests under an open licence or in the public domain.';
+    answer = () => Response.json({ quote: { ...quote, house: { takes: false, reason } } });
+    fireEvent.click(screen.getByRole('button', { name: 'Show the price' }));
+    expect(await screen.findByText(`You cannot pay for this one: ${reason}`)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign and go to payment' })).toBeDisabled();
   });
 
   it('goes to the CoinPay payment page once signed, and nowhere else', async () => {
