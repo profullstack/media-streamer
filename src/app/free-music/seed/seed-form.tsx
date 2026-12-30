@@ -178,13 +178,20 @@ export function SeedForm({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    // A button beside one discography brings it along (?pick=<infohash>).
+    const pick = new URLSearchParams(window.location.search).get('pick');
+    const wanted = choices.find((choice) => choice.infohash === pick);
+    if (wanted) {
+      setMode('some');
+      setPicked(new Set([wanted.artist]));
+    }
     const fromLink = window.location.hash.slice(1);
     const kept = /^[\w-]{20,64}$/.test(fromLink) ? fromLink : localStorage.getItem(KEY);
     if (kept) {
       localStorage.setItem(KEY, kept);
       setToken(kept);
     }
-  }, []);
+  }, [choices]);
 
   const shown = useMemo(() => {
     const text = filter.trim().toLowerCase();

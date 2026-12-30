@@ -132,6 +132,7 @@ describe('what a check earns', () => {
       monthlyCapUsd: 25,
       minPayoutUsd: 1,
       maxSeeders: 5,
+      payoutsOn: true,
       passOffer: false,
       ownIps: [],
     };
@@ -139,6 +140,7 @@ describe('what a check earns', () => {
     expect(monthlyKeptUsd(1, settings)).toBeCloseTo(2.85, 6);
     expect(paying({ ...settings, monthlyCapUsd: 0 })).toBe(false);
     expect(paying({ ...settings, open: false })).toBe(false);
+    expect(paying({ ...settings, payoutsOn: false })).toBe(false);
   });
   it('shares one pool once the full price would pass it', () => {
     const pool = { catalogueUsd: 3, monthlyCapUsd: 5 };
