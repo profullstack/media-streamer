@@ -77,6 +77,14 @@ describe('bittorrented.com offline, invite only', () => {
     }
   });
 
+  it('serves the hire a seeder page and its card to everyone, and not the form', async () => {
+    for (const path of ['/hire-a-seeder', '/hire-a-seeder/card.png']) {
+      expect(openWhileInviteOnly(path), path).toBe(true);
+      expect([307, 401, 402, 410], path).not.toContain((await get(path)).status);
+    }
+    expect((await get('/swarm')).status).toBe(307);
+  });
+
   it('serves robots.txt, the sitemap and the legal pages to everyone', async () => {
     for (const path of ['/robots.txt', '/sitemap.xml', '/sitemaps/static.xml', '/terms', '/privacy']) {
       expect(openWhileInviteOnly(path), path).toBe(true);

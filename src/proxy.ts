@@ -405,6 +405,7 @@ const PROFILE_EXEMPT_PATHS = [
   // Where the home page sends a member in legal mode: account-level, like /pricing.
   '/features',
   '/free-music',
+  '/hire-a-seeder',
   // Connecting ChatGPT or a terminal is account-level: a detour to /select-profile loses the request.
   '/oauth',
   '/mcp',
@@ -466,6 +467,7 @@ const PUBLIC_PATHS = [
   '/api/supported-coins',
   // Our own music as torrents, for anybody (src/lib/own-music).
   '/free-music',
+  '/hire-a-seeder',
   // The MCP server and its sign-in carry their own tokens (src/app/mcp, src/app/oauth).
   '/mcp',
   '/oauth',
