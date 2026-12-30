@@ -128,6 +128,8 @@ export interface HouseDeps {
   repo: HouseRepo;
   /** Uploads members made for their own requests. Without it no torrent is ever found by upload. */
   uploads?: HouseUploads;
+  /** Bytes the propagated copies take on each host, by host id. */
+  copyBytes?: () => Promise<Map<string, number>>;
   /** A client for a host, or null when the host is inactive or not configured. */
   torlink: (host: RentalHost) => HouseTorlink | null;
   /** Does the host answer its /health right now? */
@@ -260,6 +262,8 @@ export function createHouseSeeder(deps: HouseDeps) {
     if (live.every((host) => host.freeGb === null)) return live;
     const used = new Map<string, number>();
     const counted = new Set<string>();
+    // Copies kept for other boxes' torrents take room too (src/lib/seedbox/copies).
+    for (const [hostId, bytes] of (await deps.copyBytes?.().catch(() => null)) ?? []) used.set(hostId, bytes);
     // A table that cannot be read must not stop a lease from being placed.
     for (const row of await repo.listHeld().catch(() => [])) {
       const copy = `${row.hostId}:${row.infohash}`;

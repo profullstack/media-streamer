@@ -54,6 +54,7 @@ function world(options: { memberBoxes?: (LoadedSeedbox | null)[]; locked?: boole
   const fetchImpl = poolFetch([alpha, beta, gamma]);
   const placed: { accountId: string; infohash: string; seedboxId: string; name: string | null }[] = [];
   const indexed: { torrentBase64: string; accountId: string | null }[] = [];
+  const kept: { infohash: string; accountId: string | null }[] = [];
   const boxes = options.memberBoxes ?? [box(BOX_A, 'Home box', alpha), box(BOX_B, 'Rack box', beta)];
   const service = createOwnSeedService({
     loadSeedboxes: async () => {
@@ -71,6 +72,9 @@ function world(options: { memberBoxes?: (LoadedSeedbox | null)[]; locked?: boole
     indexSeeded: async (input) => {
       indexed.push(input);
     },
+    keep: async ({ infohash, accountId }) => {
+      kept.push({ infohash, accountId });
+    },
   });
 
   async function sendAll(accountId: string, targetId: string, infohash: string): Promise<void> {
@@ -83,7 +87,7 @@ function world(options: { memberBoxes?: (LoadedSeedbox | null)[]; locked?: boole
       }
     }
   }
-  return { alpha, beta, gamma, service, placed, indexed, sendAll };
+  return { alpha, beta, gamma, service, placed, indexed, kept, sendAll };
 }
 
 describe('whose boxes', () => {
@@ -146,6 +150,8 @@ describe('an upload to my own boxes', () => {
     expect(w.placed).toEqual([{ accountId: ADMIN, infohash: torrent.infoHash, seedboxId: BOX_A, name: 'my-album' }]);
     // One of OUR boxes has it now, so it is in the index as seeded here.
     expect(w.indexed).toEqual([{ torrentBase64: base64, accountId: ADMIN }]);
+    // And it is kept on the pool: a box that missed it gets it from the next pass.
+    expect(w.kept).toEqual([{ infohash: torrent.infoHash, accountId: ADMIN }]);
 
     // Three hours on, past the daemon's own two: still seeding.
     w.alpha.reap(Date.now() + 3 * 3_600_000);
@@ -168,6 +174,7 @@ describe('an upload to my own boxes', () => {
     expect(w.beta.adds).toHaveLength(1);
     expect(w.gamma.adds).toEqual([]);
     expect(w.indexed).toEqual([]);
+    expect(w.kept).toEqual([]);
   });
 
   it('lists every box with what is on it, and says so when one does not answer', async () => {

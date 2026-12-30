@@ -3,7 +3,8 @@
  *
  * One pass of the house seeder (src/lib/openswarm/house): honour due claims,
  * take leases the house policy allows, place them on our seedboxes, verify and
- * report each proof period, and clean up leases that are over. Answers a small
+ * report each proof period, and clean up leases that are over. Then one pass of
+ * src/lib/seedbox/copies, which has every box seed what any of them seeds. Answers a small
  * JSON summary of what the pass did.
  *
  * Called on a schedule with `Authorization: Bearer $CRON_SECRET`, the same
@@ -20,6 +21,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { houseTick } from '@/lib/openswarm/house';
+import { copiesTick } from '@/lib/seedbox/copies';
 import { processEnv } from '@/lib/seedbox/rental/hosts';
 
 export const dynamic = 'force-dynamic';
@@ -40,7 +42,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
     const summary = await houseTick();
     if (summary.ran) console.log('[openswarm-house]', JSON.stringify(summary));
-    return NextResponse.json({ ok: true, ...summary, timestamp: new Date().toISOString() });
+    // After the house, so what it just placed or let go is what gets copied or taken off.
+    // Its own failure: the house pass above has already happened and is reported.
+    const copies = await copiesTick().catch((error: unknown) => {
+      console.error('[seedbox-copies] pass failed:', error instanceof Error ? error.message : error);
+      return null;
+    });
+    if (copies && (copies.added || copies.removed || copies.errors.length)) console.log('[seedbox-copies]', JSON.stringify(copies));
+    return NextResponse.json({ ok: true, ...summary, copies, timestamp: new Date().toISOString() });
   } catch (error) {
     console.error('[openswarm-house] tick failed:', error instanceof Error ? error.message : error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
