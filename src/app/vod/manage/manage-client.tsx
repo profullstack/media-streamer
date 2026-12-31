@@ -288,6 +288,7 @@ export function VodManageClient(): React.ReactElement {
               <option value="USDC_SOL">USDC (Solana)</option>
               <option value="POL">POL</option>
               <option value="USDC_POL">USDC (Polygon)</option>
+              <option value="NANO">Nano (XNO)</option>
             </select>
           </div>
         </div>

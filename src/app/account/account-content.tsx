@@ -336,6 +336,8 @@ function AccountPageContent(): React.ReactElement {
       'POL': `https://polygonscan.com/tx/${txHash}`,
       'POLYGON': `https://polygonscan.com/tx/${txHash}`,
       'POLYGON-POS': `https://polygonscan.com/tx/${txHash}`,
+      // Nano (XNO): a payment is a block
+      'NANO': `https://nanexplorer.com/nano/blocks/${txHash}`,
     };
 
     const result = explorers[chainUpper] || null;

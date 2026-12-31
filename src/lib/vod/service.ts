@@ -9,6 +9,7 @@
 
 import type { CryptoBlockchain } from '@/lib/coinpayportal/types';
 import { getCoinPayPortalClient } from '@/lib/coinpayportal/client';
+import { pickPayoutBlockchain } from '@/lib/coinpayportal/payout-chain';
 import { emitWebhook } from '@/lib/webhooks/hub';
 import { FIELDS, sealOptional } from '@/lib/vault';
 import { streamRemoteMedia, type StreamOptions } from '@/lib/seedbox/stream';
@@ -284,7 +285,7 @@ export async function createCheckout(
   // they're paid directly — CoinPay keeps its ~1% fee. Otherwise funds land in
   // the platform's business wallet.
   const blockchain = provider.payoutWalletAddress
-    ? pickBlockchain(provider.payoutBlockchain ?? undefined)
+    ? pickPayoutBlockchain(provider.payoutBlockchain, DEFAULT_BLOCKCHAIN)
     : pickBlockchain(opts.blockchain);
 
   const base = appBaseUrl(opts.origin);
