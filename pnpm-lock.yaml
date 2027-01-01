@@ -41,7 +41,7 @@ importers:
         version: 1.0.3
       '@profullstack/footer':
         specifier: latest
-        version: 0.9.5(react@19.3.1)
+        version: 0.10.2(react@19.3.1)
       '@profullstack/key-grants':
         specifier: 0.1.1
         version: 0.1.1
@@ -73,14 +73,14 @@ importers:
         specifier: ^0.1.1
         version: 0.1.1(puppeteer-core@26.3.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)(yauzl@2.10.0))
       '@profullstack/throttle':
-        specifier: ^0.5.2
-        version: 0.5.2
+        specifier: ^0.5.3
+        version: 0.5.3
       '@profullstack/webhooks':
         specifier: 0.2.1
         version: 0.2.1
       '@profullstack/x402-gateway':
-        specifier: ^0.22.0
-        version: 0.22.0
+        specifier: ^0.25.0
+        version: 0.25.0
       '@radix-ui/react-dialog':
         specifier: ^1.3.6
         version: 1.3.6(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1146,8 +1146,8 @@ packages:
   '@profullstack/emailer@1.0.3':
     resolution: {integrity: sha512-VyAtCcfnSI6LOwJvWogCr3ZNmEsaZw+iuWrqnosLsdcKsbRyCrCmXigMNZJZEjlgYlR+lK//PwNPG+xtCFvWAw==}
 
-  '@profullstack/footer@0.9.5':
-    resolution: {integrity: sha512-h85M7lXTTA9wrHGEFF02D26tVFL9djZ9CiiMg+X2OJeUQ40CnxNxlpJwnvSXjFaWj2hQBxaEXqcoUnD3LFp36g==}
+  '@profullstack/footer@0.10.2':
+    resolution: {integrity: sha512-J+bUwsnGHnrosB6dD5gjZsBcxOp7/P93U6+YqHUKL0o+Wf/4fhid+hoFzMJEqu/zHlEc5j6PCE5imJhZs6y+VA==}
     engines: {node: '>=18'}
     hasBin: true
     peerDependencies:
@@ -1251,20 +1251,16 @@ packages:
       puppeteer-core:
         optional: true
 
-  '@profullstack/throttle@0.5.2':
-    resolution: {integrity: sha512-5sb9j8ue7md8QFatIx9vcyQ7rWfr/1r98szAdckHc+/8cxo81iT942weGqgS8PI/Fph5FA2nS6pbaiNvnkhQ7w==}
+  '@profullstack/throttle@0.5.3':
+    resolution: {integrity: sha512-NpgzbQ9PFn5u5ebiduHZ/zon6LpLARaUyL0TsVt0ntfErNtIfqzsZ8VmmuYhDiK8MzNKtPIGVtkXLsbTtiulwQ==}
     engines: {node: '>=20.11'}
 
   '@profullstack/webhooks@0.2.1':
     resolution: {integrity: sha512-QHeSkpu4O44oJ620qhQqxqFlD3u/OhupmXRnBHw4MGKuDTa0R+Y/727nnF7psSHxxSfnbWfNuVl15z3IXuaZiw==}
     engines: {node: '>=20'}
 
-  '@profullstack/x402-gateway@0.20.0':
-    resolution: {integrity: sha512-gdOAsrxwBw4REZJHSpFR8HnC5lmuqQJGDPV8SAqZX6CQTi4HY7ztwysGcd9dp70EDYugYcHERC5hIrFtAFi1dA==}
-    engines: {node: '>=20.11'}
-
-  '@profullstack/x402-gateway@0.22.0':
-    resolution: {integrity: sha512-M7M5IXMR/m12rU2k2ZpDVewD7RwmxEGyz6cljBBitlvkVG3U5BkXf+Yev6zrfp1OATMClRHfDYNTf9Gxolb+XA==}
+  '@profullstack/x402-gateway@0.25.0':
+    resolution: {integrity: sha512-xgHkJwy3fm1troFXgJJF0iPNksXtdH1JXsIJbmWAeArsdR4Zdy9SpUXD9ee3uGM1PJCXZl2Y5jxXgJpvcg+w+Q==}
     engines: {node: '>=20.11'}
 
   '@puppeteer/browsers@3.3.3':
@@ -5984,7 +5980,7 @@ snapshots:
 
   '@profullstack/emailer@1.0.3': {}
 
-  '@profullstack/footer@0.9.5(react@19.3.1)':
+  '@profullstack/footer@0.10.2(react@19.3.1)':
     optionalDependencies:
       react: 19.3.1
 
@@ -6037,17 +6033,13 @@ snapshots:
     optionalDependencies:
       puppeteer-core: 26.3.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)(yauzl@2.10.0)
 
-  '@profullstack/throttle@0.5.2':
+  '@profullstack/throttle@0.5.3':
     dependencies:
-      '@profullstack/x402-gateway': 0.20.0
+      '@profullstack/x402-gateway': 0.25.0
 
   '@profullstack/webhooks@0.2.1': {}
 
-  '@profullstack/x402-gateway@0.20.0':
-    dependencies:
-      '@profullstack/keys': 0.1.0
-
-  '@profullstack/x402-gateway@0.22.0':
+  '@profullstack/x402-gateway@0.25.0':
     dependencies:
       '@profullstack/keys': 0.1.0
 
